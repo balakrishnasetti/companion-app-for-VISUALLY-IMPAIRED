@@ -140,6 +140,10 @@ export const VOICE_INTENT_PATHS = {
 
 export function findVoiceIntent(phrase) {
   const command = phrase.replace(WAKE_WORD_PREFIX, '').trim();
+  const pageCommand = command.match(/^(?:please\s+)?(?:open|go to|show|launch|take me to)\s+(?:the\s+|my\s+)?(.+?)[.!?]*$/i);
+  const pageName = pageCommand?.[1]?.trim().toLowerCase();
+  if (/^(?:home|home page|dashboard|main page)$/.test(pageName || '')) return 'DASHBOARD';
+  if (/^(?:settings|settings page|preferences|accessibility settings)$/.test(pageName || '')) return 'SETTINGS';
   const rules = [
     ['DOCUMENT_READER', /\b(?:read|reed|red)\s+(?:it|this|that)\s+(?:out\s+)?(?:loud|aloud)\b|\b(?:read this aloud|read it aloud|read this to me)\b/i],
     ['SCENE_DESCRIPTION', /\b(?:what(?:'s| is) around me|what do you see|show me what (?:you|the camera) see|what does (?:my )?camera see|describe what is in front of me|describe my surroundings|describe (?:the )?(?:scene|area|place)|what am i looking at|tell me what you see)\b/i],

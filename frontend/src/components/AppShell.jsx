@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   Accessibility, AudioLines, Bell, BookOpen, CircleHelp, Compass, FileText, Heart, Home, LogOut,
-  MapPinned, Menu, Mic, Navigation, Settings, ShieldAlert, UsersRound, WalletCards, X, Eye,
+  MapPinned, Menu, Mic, Navigation, RotateCcw, Settings, ShieldAlert, UsersRound, WalletCards, X, Eye,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useLanguage } from '../context/LanguageContext.jsx';
@@ -35,12 +35,19 @@ export default function AppShell() {
   const { user, signOut } = useAuth();
   const { t } = useLanguage();
   const navigate = useNavigate();
+  const location = useLocation();
   const socket = useSocket();
+  const voiceHistoryRef = useRef({ currentPath: location.pathname, paths: [] });
   const handleVoiceIntent = useCallback(
     (path, intent, phrase) => navigate(path, { state: { voiceIntent: intent, voicePhrase: phrase } }),
     [navigate],
   );
-  const voice = useBalaVoice(handleVoiceIntent);
+  const handleVoiceBack = useCallback(() => {
+    const history = voiceHistoryRef.current;
+    const previousPath = history.paths.pop() || '/app';
+    navigate(previousPath);
+  }, [navigate]);
+  const voice = useBalaVoice(handleVoiceIntent, handleVoiceBack);
   const [menuOpen, setMenuOpen] = useState(false);
   const [network, setNetwork] = useState(navigator.onLine ? 'ONLINE' : 'OFFLINE');
   const [notice, setNotice] = useState('');
@@ -51,6 +58,17 @@ export default function AppShell() {
   const visibleNavItems = volunteer
     ? navItems.filter(({ key }) => ['dashboard', 'notifications', 'settings'].includes(key))
     : navItems;
+
+  useEffect(() => {
+    const history = voiceHistoryRef.current;
+    if (history.currentPath !== location.pathname) {
+      if (history.currentPath.startsWith('/app') && location.pathname.startsWith('/app')) {
+        history.paths.push(history.currentPath);
+        if (history.paths.length > 20) history.paths.shift();
+      }
+      history.currentPath = location.pathname;
+    }
+  }, [location.pathname]);
 
   useEffect(() => {
     const sync = async () => {
@@ -181,13 +199,14 @@ export default function AppShell() {
             <button
               type="button"
               className={`icon-button voice-shortcut ${voice.state === 'LISTENING_FOR_BALA' ? 'voice-shortcut-active' : ''}`}
-              onClick={() => voice.state === 'LISTENING_FOR_BALA' || voice.state === 'SPEAKING' ? voice.stop() : voice.start()}
-              disabled={voice.state === 'PROCESSING'}
-              aria-label={voice.state === 'LISTENING_FOR_BALA' ? 'Stop listening to BALA' : voice.state === 'SPEAKING' ? 'Stop BALA speaking' : 'Activate BALA'}
+              onClick={() => voice.state === 'LISTENING_FOR_BALA' || voice.state === 'SPEAKING'
+                ? voice.stop()
+                : voice.state === 'PROCESSING' ? voice.cancel() : voice.start()}
+              aria-label={voice.state === 'LISTENING_FOR_BALA' ? 'Stop listening to BALA' : voice.state === 'PROCESSING' ? 'Cancel voice command' : voice.state === 'SPEAKING' ? 'Stop BALA speaking' : 'Activate BALA'}
               aria-pressed={voice.state === 'LISTENING_FOR_BALA'}
             >
-              {voice.state === 'LISTENING_FOR_BALA' ? <AudioLines size={19} aria-hidden="true" /> : <Mic size={19} aria-hidden="true" />}
-              <span className="voice-shortcut-label">{voice.state === 'LISTENING_FOR_BALA' ? 'Listening' : 'Activate BALA'}</span>
+              {voice.state === 'LISTENING_FOR_BALA' || voice.state === 'PROCESSING' ? <AudioLines size={19} aria-hidden="true" /> : <Mic size={19} aria-hidden="true" />}
+              <span className="voice-shortcut-label">{voice.state === 'LISTENING_FOR_BALA' ? 'Listening' : voice.state === 'PROCESSING' ? 'Cancel' : voice.state === 'SPEAKING' ? 'Stop speaking' : 'Activate BALA'}</span>
             </button>
             <NavLink to="/app/notifications" className="icon-button notification-shortcut" aria-label={`${t('notifications')}${unread ? `, ${unread} unread` : ''}`}>
               <Bell size={19} aria-hidden="true" />{unread > 0 && <span className="notification-dot" aria-hidden="true" />}
@@ -196,7 +215,7 @@ export default function AppShell() {
         </header>
         {notice && <div className="global-notice" role="status"><AudioLines size={17} aria-hidden="true" /><span>{notice}</span><button type="button" onClick={() => setNotice('')} aria-label="Dismiss notification"><X size={16} /></button></div>}
         {(voice.message || ['LISTENING_FOR_BALA', 'PROCESSING', 'SPEAKING', 'ERROR'].includes(voice.state)) && (
-          <div className={`voice-assistant-status${voice.state === 'LISTENING_FOR_BALA' ? ' voice-assistant-listening' : ''}`} role="status" aria-live="polite">
+          <div className={`voice-assistant-status ${voice.state === 'LISTENING_FOR_BALA' ? 'voice-assistant-listening' : `voice-assistant-${voice.state.toLowerCase()}`}`} role="status" aria-live="polite">
             <AudioLines size={17} aria-hidden="true" />
             <span>{voice.state === 'LISTENING_FOR_BALA'
               ? 'Listening on this device. Speak naturally; I will transcribe after you pause, or press the microphone to finish sooner.'
@@ -204,6 +223,12 @@ export default function AppShell() {
                 ? voice.message || 'Transcribing your command on this device…'
                 : voice.message || (voice.state === 'SPEAKING' ? 'BALA is speaking.' : 'BALA voice assistant is ready.')}</span>
             {voice.transcript && <span className="voice-assistant-transcript">Heard: “{voice.transcript}”</span>}
+                <div className="voice-assistant-actions">
+                  {voice.state === 'LISTENING_FOR_BALA' && <button type="button" onClick={voice.stop}>Stop listening</button>}
+                  {voice.state === 'PROCESSING' && <button type="button" onClick={voice.cancel}>Cancel command</button>}
+                  {voice.state === 'SPEAKING' && <button type="button" onClick={voice.stop}>Stop speaking</button>}
+                  {voice.canRepeat && voice.state !== 'SPEAKING' && <button type="button" onClick={voice.repeat}><RotateCcw size={15} aria-hidden="true" />Repeat response</button>}
+                </div>
           </div>
         )}
         <main id="main-content" className="page-content" tabIndex="-1"><Outlet /></main>

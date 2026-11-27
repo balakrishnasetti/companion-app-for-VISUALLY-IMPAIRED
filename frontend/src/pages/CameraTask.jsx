@@ -160,11 +160,28 @@ export default function CameraTask({ type }) {
   const [image, setImage] = useState('');
   const [imageName, setImageName] = useState('');
   const [busy, setBusy] = useState(false);
+  const [retryUntil, setRetryUntil] = useState(0);
+  const [retryAfter, setRetryAfter] = useState(0);
   const [progress, setProgress] = useState(0);
   const [result, setResult] = useState('');
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
   const [history, setHistory] = useState([]);
+
+  useEffect(() => {
+    if (!retryUntil) {
+      setRetryAfter(0);
+      return undefined;
+    }
+    const updateRemaining = () => {
+      const remaining = Math.max(0, Math.ceil((retryUntil - Date.now()) / 1000));
+      setRetryAfter(remaining);
+      if (!remaining) setRetryUntil(0);
+    };
+    updateRemaining();
+    const timer = window.setInterval(updateRemaining, 1000);
+    return () => window.clearInterval(timer);
+  }, [retryUntil]);
 
   useEffect(() => {
     if (type !== 'document') return undefined;
@@ -189,6 +206,7 @@ export default function CameraTask({ type }) {
   };
 
   const analyze = async () => {
+    if (busy || retryAfter > 0) return;
     setBusy(true);
     setError('');
     setResult('');
@@ -198,6 +216,14 @@ export default function CameraTask({ type }) {
       speak(response.data.data.text);
     } catch (problem) {
       setError(apiMessage(problem));
+      if (problem.response?.data?.errors?.providerRateLimit) {
+        const headerDelay = Number(problem.response.headers?.['retry-after']);
+        const detailsDelay = Number(problem.response.data.errors.retryAfterSeconds);
+        const delay = Number.isFinite(headerDelay) && headerDelay > 0
+          ? headerDelay
+          : Number.isFinite(detailsDelay) && detailsDelay > 0 ? detailsDelay : 5;
+        setRetryUntil(Date.now() + Math.min(300, delay) * 1000);
+      }
     } finally {
       setBusy(false);
     }
@@ -296,8 +322,8 @@ export default function CameraTask({ type }) {
           <input ref={fileRef} className="sr-only" type="file" accept="image/*" capture="environment" aria-label="Take or upload an image" onChange={(event) => chooseFile(event.target.files?.[0])} />
           <button type="button" className="upload-zone" onClick={() => fileRef.current?.click()}><span className="upload-icon"><Camera size={22} /></span><strong>Take a photo or upload</strong><span>Use your camera or choose an image from this device</span><span className="upload-badges"><span><Camera size={14} /> CAMERA</span><span><ImagePlus size={14} /> IMAGE</span></span></button>
           {image && <div className="selected-image"><img src={image} alt={`Selected image: ${imageName}`} /><div><strong>{imageName}</strong><span>Ready for BALA</span></div></div>}
-          {image && <button type="button" className="button button-dark full-button" onClick={analyze} disabled={busy}>{busy ? <><LoaderCircle className="spin" size={17} />{task.loading}</> : <><Eye size={16} /> Ask BALA</>}</button>}
-          {error && <div className="inline-error" role="alert"><AlertTriangle size={17} /><span>{error}</span>{image && <button type="button" onClick={analyze}>Try again</button>}</div>}
+          {image && <button type="button" className="button button-dark full-button" onClick={analyze} disabled={busy || retryAfter > 0}>{busy ? <><LoaderCircle className="spin" size={17} />{task.loading}</> : retryAfter > 0 ? `Try again in ${retryAfter}s` : <><Eye size={16} /> Ask BALA</>}</button>}
+          {error && <div className="inline-error" role="alert"><AlertTriangle size={17} /><span>{error}</span>{image && <button type="button" onClick={analyze} disabled={busy || retryAfter > 0}>{retryAfter > 0 ? `Try again in ${retryAfter}s` : 'Try again'}</button>}</div>}
           {result && <div className="vision-result" role="status"><div className="result-heading"><span><Check size={16} /> BALA's description</span><span className="uncertainty-label"><CircleHelp size={14} /> Please verify</span></div><p>{result}</p><div className="result-actions"><button type="button" className="button button-outline" onClick={() => speak(result)}><Volume2 size={16} /> Read aloud</button><button type="button" className="button button-outline" onClick={() => window.speechSynthesis?.pause()}><Pause size={15} /> Pause</button><button type="button" className="button button-outline" onClick={() => window.speechSynthesis?.resume()}><Play size={15} /> Resume</button><button type="button" className="button button-outline" onClick={() => window.speechSynthesis?.cancel()}><Square size={14} /> Stop</button><button type="button" className="button button-quiet" onClick={analyze} disabled={busy}><RotateCcw size={15} /> Retry</button></div></div>}
         </section>
         <aside className="side-card"><span className="side-card-icon"><CircleHelp size={20} /></span><h3>Keep this in mind</h3><p>{task.caution}</p><div className="side-divider" /><h3>Your privacy matters</h3><p>Images are used for this request only and are not saved in your BALA document history.</p></aside>

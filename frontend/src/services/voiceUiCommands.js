@@ -9,7 +9,13 @@ export function parseVoiceUiCommand(phrase) {
   if (/^(?:where am i|what is my location|share (?:my )?(?:current )?location|use (?:my )?(?:current )?location|update (?:my )?(?:current )?location)[.!?]*$/i.test(command)) {
     return { action: 'ACTIVATE_CONTROL', target: 'my location' };
   }
-  if (/^(?:read|describe) (?:this )?(?:screen|page|what is on screen)[.!?]*$|^(?:lee|leer|describe) (?:esta )?(?:pantalla|página)[.!?]*$|^(?:lee|leer) la pantalla[.!?]*$|^(?:स्क्रीन|पृष्ठ) पढ़ें[.!?]*$|^(?:स्क्रीन|पेज) पढ़ो[.!?]*$|^(?:తెరను|స్క్రీన్‌ను) చదువు[.!?]*$/i.test(command)) return { action: 'READ_SCREEN' };
+  if (/^(?:read|describe) (?:this )?(?:screen|page|what is on screen)(?: for me)?[.!?]*$|^(?:lee|leer|describe) (?:esta )?(?:pantalla|página)[.!?]*$|^(?:lee|leer) la pantalla[.!?]*$|^(?:स्क्रीन|पृष्ठ) पढ़ें[.!?]*$|^(?:स्क्रीन|पेज) पढ़ो[.!?]*$|^(?:తెరను|స్క్రీన్‌ను) చదువు[.!?]*$/i.test(command)) return { action: 'READ_SCREEN' };
+  if (/^(?:read|describe) (?:the )?next section(?: for me)?[.!?]*$|^(?:अगला भाग पढ़ें|తదుపరి విభాగం చదువు)[.!?]*$/i.test(command)) return { action: 'READ_NEXT_SECTION' };
+  if (/^(?:go back|go to the previous page|previous page|back)[.!?]*$/i.test(command)) return { action: 'GO_BACK' };
+  if (/^(?:repeat (?:that|it|yourself|the last response)|say that again|repeat again)[.!?]*$/i.test(command)) return { action: 'REPEAT_RESPONSE' };
+  if (/^(?:stop speaking|be quiet|silence)[.!?]*$/i.test(command)) return { action: 'STOP_SPEAKING' };
+  if (/^(?:stop listening|stop listening to me)[.!?]*$/i.test(command)) return { action: 'STOP_LISTENING' };
+  if (/^(?:hello(?: assistant)?|hi(?: assistant)?|hey assistant)[.!?]*$/i.test(command)) return { action: 'GREETING' };
   if (/^(?:scroll|move) (?:the page )?(up|down)[.!?]*$|^(?:desplázate|desplazar|desplázate hacia|baja|sube) (?:hacia )?(arriba|abajo)[.!?]*$|^(?:नीचे|ऊपर) स्क्रॉल करें[.!?]*$|^(?:కిందికి|పైకి) స్క్రోల్ చేయి[.!?]*$/i.test(command)) {
     const direction = /\b(?:up|arriba|ऊपर|పైకి)\b/i.test(command) ? 'up' : 'down';
     return { action: 'SCROLL', direction };
@@ -114,6 +120,23 @@ export function executeVoiceUiCommand(command) {
     const content = document.querySelector('main')?.innerText?.replace(/\s+/g, ' ').trim();
     if (!content) return { error: 'There is no page content to read.' };
     return { message: content.slice(0, 1200) + (content.length > 1200 ? ' The rest of the page is not included.' : '') };
+  }
+  if (command.action === 'READ_NEXT_SECTION') {
+    const main = document.querySelector('main');
+    const headings = Array.from(main?.querySelectorAll('h1, h2, h3, h4, h5, h6, [role="heading"]') || []);
+    if (!headings.length) return { error: 'I could not find any page sections to read.' };
+
+    const currentHeadingIndex = headings.reduce((current, heading, index) => (
+      heading.getBoundingClientRect().top <= 120 ? index : current
+    ), -1);
+    const nextHeading = headings[currentHeadingIndex + 1];
+    if (!nextHeading) return { error: 'There are no more sections on this page.' };
+
+    const section = nextHeading.closest('section, article');
+    const content = (section?.innerText || nextHeading.innerText || '').replace(/\s+/g, ' ').trim();
+    if (!content) return { error: 'That section does not contain any readable text.' };
+    nextHeading.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    return { message: content.slice(0, 800) + (content.length > 800 ? ' The rest of this section is not included.' : '') };
   }
   if (command.action === 'SCROLL') {
     window.scrollBy({ top: command.direction === 'down' ? window.innerHeight * 0.8 : -window.innerHeight * 0.8, behavior: 'smooth' });

@@ -5,8 +5,18 @@ import { findVoiceIntent, VOICE_INTENT_PATHS } from '../src/services/voiceComman
 
 test('voice UI commands support screen reading and page movement', () => {
   assert.deepEqual(parseVoiceUiCommand('BALA read this screen'), { action: 'READ_SCREEN' });
+  assert.deepEqual(parseVoiceUiCommand('read this page for me'), { action: 'READ_SCREEN' });
+  assert.deepEqual(parseVoiceUiCommand('read the next section'), { action: 'READ_NEXT_SECTION' });
   assert.deepEqual(parseVoiceUiCommand('scroll down'), { action: 'SCROLL', direction: 'down' });
   assert.deepEqual(parseVoiceUiCommand('go to the top'), { action: 'SCROLL_TO', position: 'top' });
+});
+
+test('voice UI commands support conversational controls', () => {
+  assert.deepEqual(parseVoiceUiCommand('hello assistant'), { action: 'GREETING' });
+  assert.deepEqual(parseVoiceUiCommand('go to the previous page'), { action: 'GO_BACK' });
+  assert.deepEqual(parseVoiceUiCommand('repeat that'), { action: 'REPEAT_RESPONSE' });
+  assert.deepEqual(parseVoiceUiCommand('stop speaking'), { action: 'STOP_SPEAKING' });
+  assert.deepEqual(parseVoiceUiCommand('stop listening'), { action: 'STOP_LISTENING' });
 });
 
 test('voice UI commands can focus, fill, and select labeled form controls', () => {

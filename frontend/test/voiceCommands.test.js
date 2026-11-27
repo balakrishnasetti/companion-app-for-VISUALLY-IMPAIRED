@@ -43,3 +43,11 @@ test('does not remove supported Telugu commands while normalizing voice input', 
   assert.equal(findVoiceIntent(normalizeVoiceCommand('బాలా పరిసరాలను వివరించు')), 'SCENE_DESCRIPTION');
   assert.equal(findVoiceIntent(normalizeVoiceCommand('బాలా పత్రం చదవండి')), 'DOCUMENT_READER');
 });
+
+test('natural dashboard and settings phrases use real application routes', () => {
+  assert.equal(findVoiceIntent('go to the home page'), 'DASHBOARD');
+  assert.equal(findVoiceIntent('take me to my dashboard'), 'DASHBOARD');
+  assert.equal(findVoiceIntent('open the settings page'), 'SETTINGS');
+  assert.equal(findVoiceIntent('take me to settings'), 'SETTINGS');
+  assert.equal(findVoiceIntent('take me to the station'), 'START_NAVIGATION');
+});

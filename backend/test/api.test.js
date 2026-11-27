@@ -21,6 +21,21 @@ test('health endpoint returns a successful service status without a database que
   assert.deepEqual(await response.json(), { success: true, data: { status: 'ok', service: 'BALA API' } });
 });
 
+test('hosted frontend origin is allowed to call the API with credentials', async () => {
+  const origin = 'https://companion-app-for-visually-impaired-n9tp.onrender.com';
+  const response = await fetch(`${baseUrl}/api/health`, {
+    method: 'OPTIONS',
+    headers: {
+      Origin: origin,
+      'Access-Control-Request-Method': 'GET',
+      'Access-Control-Request-Headers': 'content-type',
+    },
+  });
+  assert.equal(response.status, 204);
+  assert.equal(response.headers.get('access-control-allow-origin'), origin);
+  assert.equal(response.headers.get('access-control-allow-credentials'), 'true');
+});
+
 test('protected user and admin APIs reject requests without authentication', async () => {
   for (const path of ['/api/auth/me', '/api/users/me', '/api/admin/dashboard', '/api/hazards', '/api/volunteers/ai-assist']) {
     const response = await fetch(`${baseUrl}${path}`);

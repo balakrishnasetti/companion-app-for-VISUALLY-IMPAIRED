@@ -1,5 +1,42 @@
 const ApiError = require('../utils/ApiError');
 const { LANGUAGE_NAMES } = require('../constants/languages');
+let providerCooldownUntil = 0;
+
+function rateLimitError(retryAfterSeconds) {
+  const delayMessage = retryAfterSeconds
+    ? ` Try again in about ${retryAfterSeconds} seconds.`
+    : ' Wait briefly before trying again.';
+  return new ApiError(
+    503,
+    `The OpenAI vision API rate limit has been reached. This is a provider project limit, not a BALA login error.${delayMessage} If it continues, check your OpenAI project rate limits and usage; repeated requests will not clear an exhausted limit.`,
+    { providerRateLimit: true, retryAfterSeconds },
+  );
+}
+
+function retryDelaySeconds(response) {
+  const retryAfter = response.headers.get('retry-after');
+  if (retryAfter) {
+    const seconds = Number(retryAfter);
+    const delay = Number.isFinite(seconds)
+      ? seconds
+      : Math.ceil((Date.parse(retryAfter) - Date.now()) / 1000);
+    if (delay > 0) return Math.min(300, delay);
+  }
+
+  const reset = response.headers.get('x-ratelimit-reset-requests')
+    || response.headers.get('x-ratelimit-reset-tokens');
+  if (reset) {
+    const duration = [...reset.matchAll(/(\d+(?:\.\d+)?)(ms|s|m|h)/g)]
+      .reduce((total, [, amount, unit]) => total + Number(amount) * ({
+        ms: 0.001,
+        s: 1,
+        m: 60,
+        h: 3600,
+      })[unit], 0);
+    if (duration > 0) return Math.min(300, Math.ceil(duration));
+  }
+  return undefined;
+}
 
 async function describeImage(imageData, task, language = 'en') {
   if (!process.env.AI_API_KEY) {
@@ -8,6 +45,8 @@ async function describeImage(imageData, task, language = 'en') {
   if (typeof imageData !== 'string' || !/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(imageData)) {
     throw new ApiError(400, 'Please provide a JPEG, PNG, or WebP image.');
   }
+  const cooldownRemaining = Math.ceil((providerCooldownUntil - Date.now()) / 1000);
+  if (cooldownRemaining > 0) throw rateLimitError(cooldownRemaining);
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 25000);
@@ -34,13 +73,17 @@ async function describeImage(imageData, task, language = 'en') {
     });
     const result = await response.json().catch(() => ({}));
     if (!response.ok) {
-      console.error(`AI image provider returned HTTP ${response.status}.`);
+      console.error(`AI image provider returned HTTP ${response.status}${result.error?.code ? ` (${result.error.code})` : ''}.`);
       if (response.status === 401) throw new ApiError(503, 'OpenAI rejected the API key. Check that AI_API_KEY in backend/.env is current, has no surrounding quotes or spaces, and then restart the backend.');
       if (response.status === 403) throw new ApiError(503, 'This OpenAI key or project does not have permission to use the configured image model. Check project access and API organization settings.');
-      if (response.status === 429 && result.error?.code === 'insufficient_quota') {
+      if (response.status === 429 && ['insufficient_quota', 'billing_hard_limit_reached'].includes(result.error?.code)) {
         throw new ApiError(503, 'The OpenAI API key was accepted, but this project has no available API quota. Enable API billing or increase the project usage limit, then try again.');
       }
-      if (response.status === 429) throw new ApiError(503, 'OpenAI is rate-limiting requests. Wait a moment and try again.');
+      if (response.status === 429) {
+        const retryAfterSeconds = retryDelaySeconds(response) || 5;
+        providerCooldownUntil = Date.now() + retryAfterSeconds * 1000;
+        throw rateLimitError(retryAfterSeconds);
+      }
       if (response.status === 404) throw new ApiError(503, 'The configured OpenAI model was not found. Check AI_MODEL in backend/.env; gpt-4o-mini supports image input.');
       if (response.status === 400) throw new ApiError(502, 'OpenAI rejected the image request. Check the configured model and try a different, clear JPEG photo.');
       throw new ApiError(502, 'The AI service could not process this image. Please try again.');
@@ -57,4 +100,8 @@ async function describeImage(imageData, task, language = 'en') {
   }
 }
 
-module.exports = { describeImage };
+module.exports = {
+  describeImage,
+  retryDelaySeconds,
+  resetProviderCooldown: () => { providerCooldownUntil = 0; },
+};

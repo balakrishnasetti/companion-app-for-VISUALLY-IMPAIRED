@@ -315,8 +315,21 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .voice-assistant-status { position: relative; z-index: 9; display: flex; flex-wrap: wrap; align-items: center; gap: 9px; padding: 10px 4.3%; border-bottom: 1px solid #dde9d9; color: #31563d; background: #f3f8ef; font-size: 13px; line-height: 1.5; }
 .voice-assistant-status > svg { flex: 0 0 auto; }
 .voice-assistant-listening { color: #fff; border-bottom-color: #315a3e; background: #315a3e; }
+.voice-assistant-processing { color: #193e69; border-bottom-color: #d2e2f4; background: #edf5ff; }
+.voice-assistant-speaking { color: #3e3265; border-bottom-color: #ded8ee; background: #f5f2fb; }
+.voice-assistant-error { color: #762f2a; border-bottom-color: #f0d8d3; background: #fff4f1; }
+.voice-assistant-listening > svg { animation: voice-assistant-pulse 1.2s ease-in-out infinite; }
+.voice-assistant-processing > svg { animation: voice-assistant-spin 1.2s linear infinite; }
+.voice-assistant-speaking > svg { animation: voice-assistant-speak .5s ease-in-out infinite alternate; }
+@keyframes voice-assistant-pulse { 50% { transform: scale(1.16); } }
+@keyframes voice-assistant-spin { to { transform: rotate(360deg); } }
+@keyframes voice-assistant-speak { to { transform: scaleY(.72); } }
 .voice-assistant-transcript { flex-basis: 100%; padding-left: 26px; color: #5b6e5e; }
 .voice-assistant-listening .voice-assistant-transcript { color: #e2eddb; }
+.voice-assistant-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+.voice-assistant-actions button { min-height: 36px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 6px 10px; border: 1px solid currentColor; border-radius: 8px; color: inherit; background: transparent; cursor: pointer; font: inherit; font-size: 12px; font-weight: 700; }
+.voice-assistant-actions button:hover { background: rgba(255,255,255,.5); }
+.voice-assistant-actions button:focus-visible { outline: 3px solid #5189c9; outline-offset: 2px; }
 .page-content { width: 100%; max-width: 1310px; flex: 1; margin: 0 auto; padding: 42px 4.3% 58px; }
 .app-footer { display: flex; justify-content: space-between; gap: 15px; padding: 16px 4.3%; border-top: 1px solid #e7ebe5; color: #68766c; background: #fff; font-size: 11px; }
 .sidebar-backdrop { display: none; }

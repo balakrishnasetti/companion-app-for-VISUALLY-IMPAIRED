@@ -12,7 +12,12 @@ export function SocketProvider({ children }) {
       setSocket(null);
       return undefined;
     }
-    const connection = io(import.meta.env.VITE_SOCKET_URL || 'http://localhost:5000', {
+    const socketUrl = import.meta.env.VITE_SOCKET_URL || (
+      import.meta.env.PROD
+        ? 'https://companion-app-for-visually-impaired.onrender.com'
+        : 'http://localhost:5000'
+    );
+    const connection = io(socketUrl, {
       withCredentials: true,
       reconnection: true,
       reconnectionAttempts: 8,

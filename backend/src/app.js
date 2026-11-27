@@ -5,12 +5,11 @@ const cors = require('cors');
 const helmet = require('helmet');
 const cookieParser = require('cookie-parser');
 const rateLimit = require('express-rate-limit');
+const allowedOrigins = require('./config/clientOrigins');
 const ApiError = require('./utils/ApiError');
 const errorHandler = require('./middleware/errorHandler');
 
 const app = express();
-const allowedOrigins = (process.env.CLIENT_URL || 'http://localhost:5173')
-  .split(',').map((origin) => origin.trim()).filter(Boolean);
 
 app.disable('x-powered-by');
 app.use(helmet());

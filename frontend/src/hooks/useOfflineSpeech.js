@@ -36,6 +36,8 @@ export function useOfflineSpeech() {
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [inputLevel, setInputLevel] = useState(0);
   const voiceActivityRef = useRef({ heardSpeech: false, lastSpeechAt: 0 });
+  const transcriptionIdRef = useRef(0);
+  const requestIdRef = useRef(0);
 
   const stop = useCallback(() => {
     window.clearTimeout(timerRef.current);
@@ -49,6 +51,7 @@ export function useOfflineSpeech() {
         capture.flushResolve = resolve;
         capture.processor.port.postMessage({ type: 'flush' });
       });
+      if (capture.cancelled) return;
       captureRef.current = null;
       setInputLevel(0);
       if (Date.now() - capture.startedAt < MIN_RECORDING_MS) {
@@ -90,7 +93,11 @@ export function useOfflineSpeech() {
       setState('TRANSCRIBING');
       setMessage('Preparing your audio on this device…');
       const audio = resampleTo16k(samples, capture.sampleRate);
-      void transcribeOfflineAudio(audio, setMessage).then((text) => {
+      const transcriptionId = ++transcriptionIdRef.current;
+      void transcribeOfflineAudio(audio, (status) => {
+        if (transcriptionId === transcriptionIdRef.current) setMessage(status);
+      }).then((text) => {
+        if (transcriptionId !== transcriptionIdRef.current) return;
         const recognizedText = normalizeVoiceCommand(validateVoiceTranscript(text));
         if (!recognizedText) {
           setTranscript('');
@@ -102,6 +109,7 @@ export function useOfflineSpeech() {
           setState('IDLE');
         }
       }).catch((error) => {
+        if (transcriptionId !== transcriptionIdRef.current) return;
         const detail = error.message || '';
         setMessage(!navigator.onLine || /fetch|network|download/i.test(detail)
           ? 'The offline speech model could not be downloaded. Connect to the internet and try again; once downloaded, speech runs on this device. Your audio was not uploaded.'
@@ -139,6 +147,8 @@ export function useOfflineSpeech() {
       return;
     }
     if (state === 'REQUESTING' || state === 'TRANSCRIBING') return;
+    const requestId = ++requestIdRef.current;
+    transcriptionIdRef.current += 1;
     setState('REQUESTING');
     setTranscript('');
     setMessage('');
@@ -158,6 +168,7 @@ export function useOfflineSpeech() {
         },
       });
     } catch (error) {
+      if (requestId !== requestIdRef.current) return;
       const message = error.name === 'NotFoundError' || error.name === 'DevicesNotFoundError'
         ? 'No microphone was found. Connect or enable one, then try again.'
         : error.name === 'NotAllowedError' || error.name === 'SecurityError'
@@ -168,6 +179,10 @@ export function useOfflineSpeech() {
       return;
     }
 
+    if (requestId !== requestIdRef.current) {
+      stream.getTracks().forEach((track) => track.stop());
+      return;
+    }
     streamRef.current = stream;
     let context;
     try {
@@ -176,6 +191,12 @@ export function useOfflineSpeech() {
       context = new AudioContextClass();
       await context.resume();
       await context.audioWorklet.addModule(audioCaptureProcessorUrl);
+      if (requestId !== requestIdRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        await context.close();
+        streamRef.current = null;
+        return;
+      }
       const source = context.createMediaStreamSource(stream);
       const inputChannels = Math.min(stream.getAudioTracks()[0].getSettings().channelCount || 1, 2);
       const processor = new AudioWorkletNode(context, 'bala-audio-capture', {
@@ -202,6 +223,7 @@ export function useOfflineSpeech() {
       stream.getTracks().forEach((track) => track.stop());
       await context?.close();
       streamRef.current = null;
+      if (requestId !== requestIdRef.current) return;
       setMessage('The microphone recorder could not start. Try an up-to-date browser or use the buttons instead.');
       setState('ERROR');
       return;
@@ -226,6 +248,33 @@ export function useOfflineSpeech() {
     }
   }, [state, stop]);
 
+  const cancel = useCallback(() => {
+    requestIdRef.current += 1;
+    transcriptionIdRef.current += 1;
+    window.clearTimeout(timerRef.current);
+    const capture = captureRef.current;
+    if (capture) {
+      capture.cancelled = true;
+      window.clearInterval(capture.elapsedTimer);
+      capture.flushResolve?.();
+      if (capture.processor?.port) capture.processor.port.onmessage = null;
+      capture.source?.disconnect();
+      capture.processor?.disconnect();
+      capture.silence?.disconnect();
+      capture.stream.getTracks().forEach((track) => track.stop());
+      captureRef.current = null;
+      streamRef.current = null;
+      void capture.context.close();
+    } else {
+      streamRef.current?.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+    }
+    setInputLevel(0);
+    setTranscript('');
+    setMessage('Voice command cancelled.');
+    setState('IDLE');
+  }, []);
+
   useEffect(() => () => {
     window.clearTimeout(timerRef.current);
     const capture = captureRef.current;
@@ -243,5 +292,5 @@ export function useOfflineSpeech() {
     }
   }, []);
 
-  return { state, message, transcript, recordingSeconds, inputLevel, start, stop };
+  return { state, message, transcript, recordingSeconds, inputLevel, start, stop, cancel };
 }

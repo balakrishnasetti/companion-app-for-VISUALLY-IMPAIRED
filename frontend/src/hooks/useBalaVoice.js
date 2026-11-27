@@ -28,7 +28,7 @@ const INTENT_LABELS = {
 };
 const WAKE_WORD = /\b(?:bala|mala|baila|baala|balah|bye)\b|బాలా|బాల|बाला/i;
 
-export function useBalaVoice(onIntent) {
+export function useBalaVoice(onIntent, onBack) {
   const { locale } = useLanguage();
   const speech = useOfflineSpeech();
   const [message, setMessage] = useState('');
@@ -36,9 +36,13 @@ export function useBalaVoice(onIntent) {
   const speakingRef = useRef(false);
   const commandTimerRef = useRef(null);
   const pendingActionRef = useRef(null);
+  const commandGenerationRef = useRef(0);
+  const lastHandledTranscriptRef = useRef('');
+  const lastSpokenRef = useRef('');
   const [wakeDetected, setWakeDetected] = useState(false);
 
   const speak = useCallback((text, onEnd) => {
+    lastSpokenRef.current = text;
     if (!window.speechSynthesis || !text) {
       onEnd?.();
       return;
@@ -64,18 +68,72 @@ export function useBalaVoice(onIntent) {
   }, [locale]);
 
   const stop = useCallback(() => {
+    commandGenerationRef.current += 1;
+    window.clearTimeout(commandTimerRef.current);
     window.speechSynthesis?.cancel();
     speakingRef.current = false;
     setSpeaking(false);
     speech.stop();
   }, [speech.stop]);
 
+  const cancel = useCallback(() => {
+    commandGenerationRef.current += 1;
+    window.clearTimeout(commandTimerRef.current);
+    pendingActionRef.current = null;
+    window.speechSynthesis?.cancel();
+    speakingRef.current = false;
+    setSpeaking(false);
+    speech.cancel();
+    setMessage('Cancelled. No control was activated.');
+  }, [speech.cancel]);
+
   const runCommand = useCallback(async (phrase) => {
     window.clearTimeout(commandTimerRef.current);
+    const commandGeneration = ++commandGenerationRef.current;
     const normalizedPhrase = normalizeVoiceCommand(phrase);
     const cleaned = normalizedPhrase.replace(WAKE_WORD, '').trim();
     const uiCommand = parseVoiceUiCommand(normalizedPhrase);
 
+    if (uiCommand?.action === 'STOP_SPEAKING') {
+      pendingActionRef.current = null;
+      window.speechSynthesis?.cancel();
+      speakingRef.current = false;
+      setSpeaking(false);
+      setMessage('Speech stopped.');
+      return;
+    }
+    if (uiCommand?.action === 'STOP_LISTENING') {
+      pendingActionRef.current = null;
+      setMessage('Listening is stopped.');
+      return;
+    }
+    if (uiCommand?.action === 'GREETING') {
+      pendingActionRef.current = null;
+      const greeting = 'Hello! I’m BALA, ready to help you navigate the application. Say “help” to hear what I can do.';
+      setMessage(greeting);
+      speak(greeting);
+      return;
+    }
+    if (uiCommand?.action === 'REPEAT_RESPONSE') {
+      if (lastSpokenRef.current) {
+        const previousResponse = lastSpokenRef.current;
+        setMessage(previousResponse);
+        speak(previousResponse);
+      } else {
+        const response = 'I have not spoken a response yet.';
+        setMessage(response);
+        speak(response);
+      }
+      return;
+    }
+    if (uiCommand?.action === 'GO_BACK') {
+      pendingActionRef.current = null;
+      onBack?.();
+      const response = 'Going back to your previous page.';
+      setMessage(response);
+      speak(response);
+      return;
+    }
     if (uiCommand?.action === 'CANCEL') {
       pendingActionRef.current = null;
       setMessage('Cancelled. No control was activated.');
@@ -120,7 +178,7 @@ export function useBalaVoice(onIntent) {
 
     pendingActionRef.current = null;
     if (findVoiceIntent(normalizedPhrase) === 'STOP') {
-      speak('BALA is going to sleep.');
+      setMessage('Listening is stopped.');
       return;
     }
     if (!cleaned) {
@@ -128,7 +186,7 @@ export function useBalaVoice(onIntent) {
       return;
     }
     if (findVoiceIntent(normalizedPhrase) === 'HELP') {
-      const help = 'You can ask me to open any BALA feature, describe your surroundings, read a document, find a volunteer, report a hazard, get directions, or ask about an animal or resource. Speak naturally; I correct common command mispronunciations. I transcribe after you pause, or you can press the microphone to stop sooner. On a page, say “read this screen”, “scroll down”, “focus field destination”, “type the library into destination”, “open camera”, “take a photo”, “ask BALA”, or “activate button submit report”. I ask you to confirm before sending, saving, calling, or deleting. Say “cancel that” to cancel a pending action.';
+      const help = 'You can ask me to open any BALA feature, describe your surroundings, read a document, find a volunteer, report a hazard, get directions, or ask about an animal or resource. Say “go back” to return to the previous page, “read this page” or “read the next section” to hear page content, and “repeat that” to hear my last response again. You can also say “scroll down”, “focus field destination”, “type the library into destination”, “take a photo”, or “activate button submit report”. I ask you to confirm before sending, saving, calling, or deleting. Say “cancel that” to cancel a pending action.';
       setMessage(help);
       speak(help);
       return;
@@ -139,6 +197,7 @@ export function useBalaVoice(onIntent) {
       let intent = findVoiceIntent(normalizedPhrase);
       if (!intent && navigator.onLine) {
         const response = await api.post('/voice/command', { phrase: normalizedPhrase, language: locale.slice(0, 2) });
+        if (commandGeneration !== commandGenerationRef.current) return;
         const serverIntent = response.data.data.intent;
         if (VOICE_INTENT_PATHS[serverIntent]) intent = serverIntent;
       }
@@ -166,35 +225,45 @@ export function useBalaVoice(onIntent) {
         const confirmation = `I heard: “${normalizedPhrase}”. Opening ${label}.${instruction ? ` ${instruction}` : ''}`;
         setMessage(confirmation);
         window.clearTimeout(commandTimerRef.current);
-        commandTimerRef.current = window.setTimeout(() => onIntent(path, intent, normalizedPhrase), 10_000);
-        speak(confirmation, () => {
+        const openRoute = () => {
+          if (commandGeneration !== commandGenerationRef.current) return;
           window.clearTimeout(commandTimerRef.current);
           onIntent(path, intent, normalizedPhrase);
-        });
+        };
+        commandTimerRef.current = window.setTimeout(openRoute, 10_000);
+        speak(confirmation, openRoute);
       } else {
         const help = `I heard: “${normalizedPhrase}”, but could not confidently match it to a BALA feature or visible control. Please repeat it with different words, or say “help” for examples.`;
         setMessage(help);
         speak(help);
       }
     } catch (error) {
+      if (commandGeneration !== commandGenerationRef.current) return;
       const fallbackIntent = findVoiceIntent(normalizedPhrase);
       const fallbackPath = VOICE_INTENT_PATHS[fallbackIntent];
       if (!error.response && fallbackPath) {
         const fallbackMessage = `I heard: “${normalizedPhrase}”. The server is unavailable, but I am opening ${INTENT_LABELS[fallbackIntent]}. This tool may need an internet connection.`;
         setMessage(fallbackMessage);
-        commandTimerRef.current = window.setTimeout(() => onIntent(fallbackPath, fallbackIntent, normalizedPhrase), 10_000);
-        speak(fallbackMessage, () => {
+        const openFallbackRoute = () => {
+          if (commandGeneration !== commandGenerationRef.current) return;
           window.clearTimeout(commandTimerRef.current);
           onIntent(fallbackPath, fallbackIntent, normalizedPhrase);
-        });
+        };
+        commandTimerRef.current = window.setTimeout(openFallbackRoute, 10_000);
+        speak(fallbackMessage, openFallbackRoute);
       } else {
         setMessage(error.response?.data?.message || 'The command could not be processed. You can choose a tool below.');
       }
     }
-  }, [locale, onIntent, speak]);
+  }, [locale, onBack, onIntent, speak]);
 
   useEffect(() => {
-    if (!speech.transcript) return;
+    if (!speech.transcript) {
+      lastHandledTranscriptRef.current = '';
+      return;
+    }
+    if (speech.transcript === lastHandledTranscriptRef.current) return;
+    lastHandledTranscriptRef.current = speech.transcript;
     setWakeDetected(WAKE_WORD.test(speech.transcript));
     void runCommand(speech.transcript);
   }, [runCommand, speech.transcript]);
@@ -206,6 +275,7 @@ export function useBalaVoice(onIntent) {
 
   const start = useCallback(() => {
     window.clearTimeout(commandTimerRef.current);
+    commandGenerationRef.current += 1;
     window.speechSynthesis?.cancel();
     speakingRef.current = false;
     setSpeaking(false);
@@ -232,8 +302,13 @@ export function useBalaVoice(onIntent) {
     transcript: normalizeVoiceCommand(speech.transcript),
     supported: Boolean(navigator.mediaDevices?.getUserMedia && window.AudioWorkletNode && (window.AudioContext || window.webkitAudioContext)),
     wakeDetected,
+    canRepeat: Boolean(lastSpokenRef.current),
     start,
     stop,
+    cancel,
+    repeat: () => {
+      if (lastSpokenRef.current) speak(lastSpokenRef.current);
+    },
     speak,
   };
 }
