@@ -13,13 +13,7 @@ const app = express();
 
 app.disable('x-powered-by');
 app.use(helmet());
-app.use(cors({
-  origin(origin, callback) {
-    if (!origin || allowedOrigins.includes(origin)) return callback(null, true);
-    return callback(new Error('This origin is not allowed by the BALA API.'));
-  },
-  credentials: true,
-}));
+app.use(cors());
 app.use(express.json({ limit: `${Math.max(1, Number(process.env.UPLOAD_MAX_MB || 8) + 2)}mb` }));
 app.use(cookieParser());
 app.use(rateLimit({ windowMs: 60 * 1000, limit: 180, standardHeaders: 'draft-7', legacyHeaders: false }));
