@@ -1,11 +1,17 @@
 import axios from 'axios';
 
+const configuredApiUrl = import.meta.env.VITE_API_URL || (
+  import.meta.env.PROD
+    ? 'https://companion-app-for-visually-impaired.onrender.com/api'
+    : 'http://localhost:5000/api'
+);
+const normalizedApiUrl = configuredApiUrl.replace(/\/+$/, '');
+const apiBaseUrl = normalizedApiUrl.endsWith('/api')
+  ? normalizedApiUrl
+  : `${normalizedApiUrl}/api`;
+
 const api = axios.create({
-  baseURL: import.meta.env.VITE_API_URL || (
-    import.meta.env.PROD
-      ? 'https://companion-app-for-visually-impaired.onrender.com/api'
-      : 'http://localhost:5000/api'
-  ),
+  baseURL: apiBaseUrl,
   withCredentials: true,
   timeout: 30000,
   headers: { 'Content-Type': 'application/json' },

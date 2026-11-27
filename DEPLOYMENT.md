@@ -8,7 +8,7 @@
 4. Configure the exact frontend origin(s) in `CLIENT_URL`, including `https://companion-app-for-visually-impaired-n9tp.onrender.com` for the hosted frontend. Use HTTPS and an HTTPS `MONGO_URI`.
 5. Configure optional AI, email, SMS, map and TURN integrations only when their terms and privacy practices have been reviewed.
 6. Build with `npm run build`; deploy `frontend/dist` to a static HTTPS host and deploy `backend` to a Node.js 20+ host.
-7. The production frontend defaults to `https://companion-app-for-visually-impaired.onrender.com` for API and Socket.IO requests. Set `VITE_API_URL` and `VITE_SOCKET_URL` at build time to override these public (non-secret) defaults when using a different backend.
+7. The production frontend defaults to `https://companion-app-for-visually-impaired.onrender.com` for API and Socket.IO requests. Set `VITE_API_URL` and `VITE_SOCKET_URL` at build time to override these public (non-secret) defaults when using a different backend. `VITE_API_URL` may be the backend origin or its `/api` URL; the frontend adds `/api` when it is missing.
 8. Configure reverse-proxy WebSocket upgrades for Socket.IO and route React application paths to `index.html`.
 9. Start the API with `npm start`; use `GET /api/health` for liveness. The process refuses to start without `MONGO_URI` and a 32-character `JWT_SECRET`.
 
