@@ -6,6 +6,8 @@ const documentSchema = new mongoose.Schema({
   name: { type: String, required: true, maxlength: 120 },
   extractedText: { type: String, maxlength: 50000 },
   language: { type: String, enum: SUPPORTED_LANGUAGES, default: 'en' },
+  imagePublicId: { type: String, maxlength: 200 },
+  imageFormat: { type: String, maxlength: 10 },
 }, { timestamps: true });
 
 module.exports = mongoose.model('Document', documentSchema);

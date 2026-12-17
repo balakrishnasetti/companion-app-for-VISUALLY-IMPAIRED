@@ -37,7 +37,7 @@ test('hosted frontend origin is allowed to call the API with credentials', async
 });
 
 test('protected user and admin APIs reject requests without authentication', async () => {
-  for (const path of ['/api/auth/me', '/api/users/me', '/api/admin/dashboard', '/api/hazards', '/api/volunteers/ai-assist']) {
+  for (const path of ['/api/auth/me', '/api/users/me', '/api/admin/dashboard', '/api/hazards', '/api/media', '/api/volunteers/ai-assist']) {
     const response = await fetch(`${baseUrl}${path}`);
     assert.equal(response.status, 401, path);
     assert.equal((await response.json()).success, false);

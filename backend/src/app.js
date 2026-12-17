@@ -14,7 +14,7 @@ const app = express();
 app.disable('x-powered-by');
 app.use(helmet());
 app.use(cors({ origin: allowedOrigins, credentials: true }));
-app.use(express.json({ limit: `${Math.max(1, Number(process.env.UPLOAD_MAX_MB || 8) + 2)}mb` }));
+app.use(express.json({ limit: `${Math.max(8, Number(process.env.UPLOAD_MAX_MB || 8) + 2)}mb` }));
 app.use(cookieParser());
 app.use(rateLimit({ windowMs: 60 * 1000, limit: 180, standardHeaders: 'draft-7', legacyHeaders: false }));
 
@@ -27,6 +27,7 @@ app.use('/api/volunteers', require('./routes/volunteerRoutes'));
 app.use('/api/calls', require('./routes/callRoutes'));
 app.use('/api/hazards', require('./routes/hazardRoutes'));
 app.use('/api/documents', require('./routes/documentRoutes'));
+app.use('/api/media', require('./routes/mediaRoutes'));
 app.use('/api/notifications', require('./routes/notificationRoutes'));
 app.use('/api/sos', require('./routes/sosRoutes'));
 app.use('/api/feedback', require('./routes/feedbackRoutes'));

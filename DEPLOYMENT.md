@@ -7,6 +7,7 @@
 3. Configure the backend environment from `backend/.env.example`. Set a randomly generated JWT secret of at least 32 characters; never commit `.env`.
 4. Configure the exact frontend origin(s) in `CLIENT_URL`, including `https://companion-app-for-visually-impaired-n9tp.onrender.com` for the hosted frontend. Use HTTPS and an HTTPS `MONGO_URI`.
 5. Configure optional AI, email, SMS, map and TURN integrations only when their terms and privacy practices have been reviewed.
+   For Cloudinary media on Render, open the backend Web Service's **Environment** settings and add `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, and `CLOUDINARY_API_SECRET` from your Cloudinary dashboard. Keep the API secret on the backend only. Cloudinary stores explicitly saved image files; GPS coordinates and structured app data stay in MongoDB. Live-guide frames are not retained.
 6. Build with `npm run build`; deploy `frontend/dist` to a static HTTPS host and deploy `backend` to a Node.js 20+ host.
 7. The production frontend defaults to `https://companion-app-for-visually-impaired.onrender.com` for API and Socket.IO requests. Set `VITE_API_URL` and `VITE_SOCKET_URL` at build time to override these public (non-secret) defaults when using a different backend. `VITE_API_URL` may be the backend origin or its `/api` URL; the frontend adds `/api` when it is missing.
 8. Configure reverse-proxy WebSocket upgrades for Socket.IO and route React application paths to `index.html`.

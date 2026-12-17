@@ -39,11 +39,14 @@ The continuous voice assistant is available on every signed-in page and can also
 | POST | `/ai/obstacle-detection` | Signed in | Same image payload; uncertain visual alerts |
 | POST | `/ai/document-reader` | Signed in | Same image payload; server-side image transcription if configured |
 | POST | `/ai/currency-reader` | Signed in | Same image payload; never guesses illegible amounts |
-| POST | `/documents` | Signed in | Explicitly save `{ name, text, language? }` OCR history |
+| POST | `/documents` | Signed in | Explicitly save `{ name, text, language?, image }` OCR history and its original image as an authenticated Cloudinary asset |
 | GET | `/documents` | Signed in | Owner's saved document list |
-| GET / DELETE | `/documents/:id` | Document owner | Read or permanently delete one saved OCR result |
+| GET / DELETE | `/documents/:id` | Document owner | Read or delete one saved OCR result and its Cloudinary image |
+| POST | `/media` | Signed in | Explicitly save `{ name?, purpose, image }` to the owner's authenticated Cloudinary photo library (`purpose`: `SCENE`, `OBSTACLES`, `CURRENCY`) |
+| GET | `/media` | Signed in | Owner's saved photos with signed Cloudinary image URLs |
+| DELETE | `/media/:id` | Media owner | Permanently delete the saved photo from MongoDB and Cloudinary |
 
-The live guide sends a resized camera frame to this endpoint after the previous reply has been spoken, then waits at least four seconds before the next frame. An optional spoken `question` is answered using the supplied image. The frontend document reader uses local Tesseract.js OCR. Camera images are not saved to document history. AI keys remain on the API server.
+The live guide sends a resized camera frame to the AI endpoint after the previous reply has been spoken, then waits at least four seconds before the next frame. These frames are transient and are not saved to Cloudinary. An optional spoken `question` is answered using the supplied image. The frontend document reader uses local Tesseract.js OCR; the original scan is saved to Cloudinary only when the user explicitly saves the document. Analysis photos are also retained only after the user chooses **Save photo**. Cloudinary stores media files; application records, user data and GPS coordinates remain in MongoDB. AI and Cloudinary keys remain on the API server.
 
 ## Volunteers, calls and real-time
 

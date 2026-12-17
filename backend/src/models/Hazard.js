@@ -10,7 +10,8 @@ const hazardSchema = new mongoose.Schema({
     coordinates: { type: [Number], required: true, validate: (value) => value.length === 2 && value[0] >= -180 && value[0] <= 180 && value[1] >= -90 && value[1] <= 90 },
   },
   status: { type: String, enum: ['PENDING', 'VERIFIED', 'REJECTED', 'RESOLVED'], default: 'PENDING' },
-  imageUrl: { type: String, maxlength: 2000 },
+  imagePublicId: { type: String, maxlength: 200 },
+  imageFormat: { type: String, maxlength: 10 },
 }, { timestamps: true });
 
 hazardSchema.index({ location: '2dsphere' });

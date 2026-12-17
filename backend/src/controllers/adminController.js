@@ -7,6 +7,7 @@ const SOS = require('../models/SOS');
 const Feedback = require('../models/Feedback');
 const AuditLog = require('../models/AuditLog');
 const asyncHandler = require('../utils/asyncHandler');
+const { signedImageUrl } = require('../services/cloudinaryStorage');
 
 const dashboard = asyncHandler(async (req, res) => {
   const [
@@ -44,6 +45,7 @@ const listHazards = asyncHandler(async (req, res) => {
     id: item.id, category: item.category, description: item.description,
     latitude: item.location.coordinates[1], longitude: item.location.coordinates[0],
     status: item.status, createdAt: item.createdAt,
+    ...(item.imagePublicId ? { imageUrl: signedImageUrl(item.imagePublicId, item.imageFormat) } : {}),
   })) } });
 });
 

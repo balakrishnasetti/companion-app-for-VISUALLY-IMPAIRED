@@ -224,6 +224,7 @@ export default function CameraTask({ type }) {
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
   const [history, setHistory] = useState([]);
+  const [savedMedia, setSavedMedia] = useState([]);
   const [voiceCameraRequest, setVoiceCameraRequest] = useState(() => ({
     key: location.key,
     action: location.state?.voiceAction || '',
@@ -263,6 +264,17 @@ export default function CameraTask({ type }) {
     api.get('/documents').then((response) => setHistory(response.data.data.documents)).catch(() => {});
     return undefined;
   }, [type]);
+
+  const loadSavedMedia = useCallback(async () => {
+    const response = await api.get('/media');
+    setSavedMedia(response.data.data.media);
+  }, []);
+
+  useEffect(() => {
+    if (type === 'document') return undefined;
+    loadSavedMedia().catch((problem) => setError(apiMessage(problem)));
+    return undefined;
+  }, [loadSavedMedia, type]);
 
   const chooseFile = async (file) => {
     if (!file) return;
@@ -341,13 +353,37 @@ export default function CameraTask({ type }) {
     setBusy(true);
     setError('');
     try {
-      const response = await api.post('/documents', { name: imageName || 'Scanned document', text: result, language });
+      const response = await api.post('/documents', { name: imageName || 'Scanned document', text: result, language, image });
       setHistory((previous) => [response.data.data.document, ...previous]);
       setSaved(true);
     } catch (problem) {
       setError(apiMessage(problem));
     } finally {
       setBusy(false);
+    }
+  };
+
+  const saveMedia = async () => {
+    if (!image || !['scene', 'obstacles', 'currency'].includes(type)) return;
+    setBusy(true);
+    setError('');
+    try {
+      await api.post('/media', { name: imageName || 'Saved photo', purpose: type.toUpperCase(), image });
+      setSaved(true);
+      await loadSavedMedia();
+    } catch (problem) {
+      setError(apiMessage(problem));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const removeMedia = async (id) => {
+    try {
+      await api.delete(`/media/${id}`);
+      setSavedMedia((previous) => previous.filter((item) => item.id !== id));
+    } catch (problem) {
+      setError(apiMessage(problem));
     }
   };
 
@@ -375,7 +411,7 @@ export default function CameraTask({ type }) {
   if (type === 'document') {
     return (
       <div className="tool-page">
-        <FeatureHeader titleKey="documentTitle" description="Take a photo or upload a document image. Text is recognized on this device and is only saved if you choose." icon={FileText} />
+        <FeatureHeader titleKey="documentTitle" description="Take a photo or upload a document image. Text is recognized on this device; the image and text are saved only when you choose." icon={FileText} />
         <div className="tool-layout">
           <section className="tool-card"><h2>Choose a document</h2><p className="muted-copy">OCR language: {LANGUAGE_BY_CODE[language]?.label || 'English'}. Processing runs in your browser.</p>
             <CameraCapture onCapture={useCapturedImage} onError={reportCameraError} onReady={speak} />
@@ -383,12 +419,12 @@ export default function CameraTask({ type }) {
             <button type="button" className="upload-zone" onClick={() => fileRef.current?.click()}><span className="upload-icon"><Camera size={22} /></span><strong>Take a photo or upload</strong><span>Tap here to use your camera or select an image</span><span className="upload-badges"><span><Camera size={14} /> CAMERA</span><span><ImagePlus size={14} /> IMAGE</span></span></button>
             {image && <div className="selected-image"><img src={image} alt={`Selected document: ${imageName}`} /><div><strong>{imageName}</strong><span>Ready to read</span></div></div>}
             {image && <button type="button" className="button button-dark full-button" onClick={() => void recognizeText()} disabled={busy}>{busy ? <><LoaderCircle className="spin" size={17} /> Recognizing text — {progress}%</> : <><FileText size={16} /> Read document text</>}</button>}
-            {result && <div className="document-result"><label htmlFor="ocr-result">Recognized text</label><textarea id="ocr-result" rows="8" value={result} onChange={(event) => setResult(event.target.value)} /><div className="result-actions"><button type="button" className="button button-outline" onClick={() => speak(result)}><Volume2 size={16} /> Read aloud</button><button type="button" className="button button-outline" onClick={() => window.speechSynthesis?.pause()}><Pause size={15} /> Pause</button><button type="button" className="button button-outline" onClick={() => window.speechSynthesis?.resume()}><Play size={15} /> Resume</button><button type="button" className="button button-outline" onClick={() => window.speechSynthesis?.cancel()}><Square size={14} /> Stop</button><button type="button" className="button button-lime" onClick={saveDocument} disabled={busy || saved}><Save size={15} /> {saved ? 'Saved' : 'Save to history'}</button></div><p className="privacy-note"><CircleHelp size={15} />This text is not saved unless you press “Save to history”.</p></div>}
+            {result && <div className="document-result"><label htmlFor="ocr-result">Recognized text</label><textarea id="ocr-result" rows="8" value={result} onChange={(event) => setResult(event.target.value)} /><div className="result-actions"><button type="button" className="button button-outline" onClick={() => speak(result)}><Volume2 size={16} /> Read aloud</button><button type="button" className="button button-outline" onClick={() => window.speechSynthesis?.pause()}><Pause size={15} /> Pause</button><button type="button" className="button button-outline" onClick={() => window.speechSynthesis?.resume()}><Play size={15} /> Resume</button><button type="button" className="button button-outline" onClick={() => window.speechSynthesis?.cancel()}><Square size={14} /> Stop</button><button type="button" className="button button-lime" onClick={saveDocument} disabled={busy || saved}><Save size={15} /> {saved ? 'Saved' : 'Save image and text'}</button></div><p className="privacy-note"><CircleHelp size={15} />Original image and recognized text are saved to your account only when you choose “Save image and text”.</p></div>}
           </section>
-          <aside className="side-card"><span className="side-card-icon"><ShieldCheckIcon /></span><h3>Your document stays private</h3><p>Text recognition takes place in this browser. The original image is not sent to BALA's server.</p><div className="side-divider" /><h3>Tips for a clearer scan</h3><ul><li>Lay the page on a flat surface</li><li>Use even, bright lighting</li><li>Keep the whole page in frame</li><li>Use the right language setting</li></ul></aside>
+          <aside className="side-card"><span className="side-card-icon"><ShieldCheckIcon /></span><h3>Your document stays private</h3><p>Text recognition takes place in this browser. If you choose “Save image and text”, the original image is stored as an authenticated Cloudinary asset and the extracted text is stored in your BALA account. Do not share signed image links.</p><div className="side-divider" /><h3>Tips for a clearer scan</h3><ul><li>Lay the page on a flat surface</li><li>Use even, bright lighting</li><li>Keep the whole page in frame</li><li>Use the right language setting</li></ul></aside>
         </div>
         {error && <div className="inline-error" role="alert"><AlertTriangle size={17} />{error}<button type="button" onClick={() => void recognizeText()}>Try again</button></div>}
-        <section className="history-section"><div className="section-subheading"><div><h2>Saved document history</h2><p>Only documents you chose to save appear here.</p></div></div>{history.length ? <ul className="history-list">{history.map((item) => <li key={item._id}><span className="history-icon"><FileText size={18} /></span><span><strong>{item.name}</strong><small>{new Date(item.createdAt).toLocaleDateString()}</small></span><button className="text-button" type="button" onClick={() => removeDocument(item._id)} aria-label={`Delete ${item.name}`}>Delete</button></li>)}</ul> : <p className="empty-state">No saved documents yet.</p>}</section>
+        <section className="history-section"><div className="section-subheading"><div><h2>Saved document history</h2><p>Only documents you chose to save appear here. Do not share signed image links.</p></div></div>{history.length ? <ul className="history-list">{history.map((item) => <li key={item._id}><span className="history-icon"><FileText size={18} /></span><span><strong>{item.name}</strong><small>{new Date(item.createdAt).toLocaleDateString()}</small></span>{item.imageUrl && <a className="text-button" href={item.imageUrl} target="_blank" rel="noreferrer">View scan</a>}<button className="text-button" type="button" onClick={() => removeDocument(item._id)} aria-label={`Delete ${item.name}`}>Delete</button></li>)}</ul> : <p className="empty-state">No saved documents yet.</p>}</section>
       </div>
     );
   }
@@ -412,10 +448,12 @@ export default function CameraTask({ type }) {
           <button type="button" className="upload-zone" onClick={() => fileRef.current?.click()}><span className="upload-icon"><Camera size={22} /></span><strong>Take a photo or upload</strong><span>Use your camera or choose an image from this device</span><span className="upload-badges"><span><Camera size={14} /> CAMERA</span><span><ImagePlus size={14} /> IMAGE</span></span></button>
           {image && <div className="selected-image"><img src={image} alt={`Selected image: ${imageName}`} /><div><strong>{imageName}</strong><span>Ready for BALA</span></div></div>}
           {image && <button type="button" className="button button-dark full-button" onClick={() => void analyze()} disabled={busy || retryAfter > 0}>{busy ? <><LoaderCircle className="spin" size={17} />{task.loading}</> : retryAfter > 0 ? `Try again in ${retryAfter}s` : <><Eye size={16} /> Ask BALA</>}</button>}
+          {image && <button type="button" className="button button-outline full-button" onClick={saveMedia} disabled={busy || saved}><Save size={15} />{saved ? 'Saved to Cloudinary' : 'Save photo to Cloudinary'}</button>}
           {error && <div className="inline-error" role="alert"><AlertTriangle size={17} /><span>{error}</span>{image && <button type="button" onClick={() => void analyze()} disabled={busy || retryAfter > 0}>{retryAfter > 0 ? `Try again in ${retryAfter}s` : 'Try again'}</button>}</div>}
           {result && <div className="vision-result" role="status"><div className="result-heading"><span><Check size={16} /> BALA's description</span><span className="uncertainty-label"><CircleHelp size={14} /> Please verify</span></div><p>{result}</p><div className="result-actions"><button type="button" className="button button-outline" onClick={() => speak(result)}><Volume2 size={16} /> Read aloud</button><button type="button" className="button button-outline" onClick={() => window.speechSynthesis?.pause()}><Pause size={15} /> Pause</button><button type="button" className="button button-outline" onClick={() => window.speechSynthesis?.resume()}><Play size={15} /> Resume</button><button type="button" className="button button-outline" onClick={() => window.speechSynthesis?.cancel()}><Square size={14} /> Stop</button><button type="button" className="button button-quiet" onClick={() => void analyze()} disabled={busy}><RotateCcw size={15} /> Retry</button></div></div>}
+          <section className="history-section"><div className="section-subheading"><div><h2>Saved photos</h2><p>Photos stay stored until you delete them. Signed image links can be viewed by anyone you share them with.</p></div></div>{savedMedia.length ? <ul className="history-list">{savedMedia.map((item) => <li key={item.id}><img src={item.imageUrl} alt={item.name} width="56" height="56" /><span><strong>{item.name}</strong><small>{item.purpose.toLowerCase()} · {new Date(item.createdAt).toLocaleDateString()}</small></span><button className="text-button" type="button" onClick={() => removeMedia(item.id)} aria-label={`Delete ${item.name}`}>Delete</button></li>)}</ul> : <p className="empty-state">No saved photos yet.</p>}</section>
         </section>
-        <aside className="side-card"><span className="side-card-icon"><CircleHelp size={20} /></span><h3>Keep this in mind</h3><p>{task.caution}</p><div className="side-divider" /><h3>Your privacy matters</h3><p>Images are sent to the server's configured AI provider for analysis and are not saved in BALA history. Review that provider's data terms before sending personal or sensitive images.</p></aside>
+        <aside className="side-card"><span className="side-card-icon"><CircleHelp size={20} /></span><h3>Keep this in mind</h3><p>{task.caution}</p><div className="side-divider" /><h3>Your privacy matters</h3><p>Analysis photos are sent to the configured AI provider but are not saved by BALA unless you press Save photo. Saved images are authenticated Cloudinary assets; signed links work until deletion and can be viewed by anyone you share them with. Review the AI provider's data terms before sending sensitive images.</p></aside>
       </div>
     </div>
   );

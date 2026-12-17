@@ -10,6 +10,8 @@ const ApiError = require('../utils/ApiError');
 const asyncHandler = require('../utils/asyncHandler');
 const validate = require('../utils/validateRequest');
 const { SUPPORTED_LANGUAGES } = require('../constants/languages');
+const { createHazard } = require('../services/hazardStorage');
+const { validateImage } = require('../services/cloudinaryStorage');
 
 const syncValidation = [
   body('requestId').isString().isLength({ min: 8, max: 80 }),
@@ -31,13 +33,17 @@ const sync = asyncHandler(async (req, res) => {
       || !Number.isFinite(data.longitude) || data.longitude < -180 || data.longitude > 180) {
       throw new ApiError(400, 'The queued hazard report is invalid.');
     }
+    if (data.image !== undefined) validateImage(data.image);
     resource = await Hazard.findOne({ reporter: req.user.id, offlineRequestId: req.body.requestId });
     if (!resource) {
       try {
-        resource = await Hazard.create({
-          reporter: req.user.id, category: data.category, description: data.description,
+        resource = await createHazard({
+          reporter: req.user.id,
+          category: data.category,
+          description: data.description,
           location: { type: 'Point', coordinates: [data.longitude, data.latitude] },
           offlineRequestId: req.body.requestId,
+          image: data.image,
         });
       } catch (error) {
         if (error.code !== 11000) throw error;

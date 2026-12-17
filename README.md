@@ -11,10 +11,11 @@ The application is organized as a Vite/React frontend and an Express/Mongoose ba
 - An app-wide voice assistant available from every signed-in page. It corrects common wake-word transcription errors, opens feature pages, performs supported actions, and speaks confirmations and results; external actions such as SOS and phone calls remain user-confirmed.
 - Normal and voice-assisted credential entry. Voice is never used as authentication; passwords are not spoken or saved as recordings.
 - Camera/image-based scene, obstacle, currency and bill analysis through a server-side OpenAI-compatible vision API. Results are explicitly uncertain and are never presented as safety guarantees.
-- On-device English, Telugu, Hindi or Spanish document OCR using Tesseract.js. Images and recognized text are not saved unless the user explicitly saves document history.
+- On-device English, Telugu, Hindi or Spanish document OCR using Tesseract.js. Original scans and recognized text are saved only when a user explicitly chooses “Save image and text”; deleting a saved document also removes its Cloudinary image.
 - Volunteer registration, admin verification, availability and weekly schedule, request queue, WebRTC video calls, call history and session ratings. Consented text requests can be answered by the configured AI helper first. If the AI service fails or does not answer within 60 seconds, the request is sent to the verified human-volunteer queue; users can also request a human immediately. Human acceptance opens the private call.
 - Voice can connect users to either the AI live guide or a human volunteer. The live guide keeps the rear camera active, sends one frame only after the prior reply has been spoken and a four-second wait, answers spoken questions, and stops its camera on request. It warns that AI can be wrong and does not replace a cane, guide dog or person. Human requests enter the existing queue and open a WebRTC call automatically when accepted.
 - Hazard reports, administrator review, verified-hazard map and opt-in geolocation alerts. The map uses configurable OpenStreetMap-compatible tiles.
+- Optional hazard-report photos are stored as private Cloudinary assets for administrator review. Users can explicitly save scene, obstacle and currency photos to their private Cloudinary photo library. Document scans and OCR text are saved together only after an explicit save. Analysis images and live-guide frames remain transient unless a user explicitly saves an analysis photo; GPS coordinates and structured application data remain in MongoDB.
 - An offline starter knowledge library for common animals, plants, non-living materials and natural resources, with voice-searchable spoken explanations.
 - Opt-in Google Maps walking directions from the shared current location and a named destination, alongside BALA's separate nearby hazard alerts.
 - Trusted contacts, SOS history, optional Twilio SMS, real-time in-app notifications and an explicit warning that BALA does not dispatch emergency services.
@@ -69,6 +70,7 @@ See [`backend/.env.example`](./backend/.env.example) and [`frontend/.env.example
 | `CLIENT_URL` | Exact allowed frontend origins; comma-separated for multiple origins |
 | `AI_API_KEY` | Private server-side vision API key |
 | `AI_BASE_URL`, `AI_MODEL` | OpenAI-compatible API base and vision model (Gemini defaults in `backend/.env.example`) |
+| `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | Backend-only Cloudinary credentials for saved photos, document scans and hazard-report photos; never use `VITE_*` variables for these secrets |
 | `RESEND_API_KEY`, `MAIL_FROM` | Optional one-time password-reset email delivery |
 | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER` | Optional SOS SMS delivery to the user's trusted contacts |
 | `TURN_URLS`, `TURN_SHARED_SECRET` | Optional coturn REST endpoint and shared signing secret; the API issues one-hour credentials |
@@ -76,6 +78,8 @@ See [`backend/.env.example`](./backend/.env.example) and [`frontend/.env.example
 | `VITE_MAP_TILE_URL`, `VITE_MAP_ATTRIBUTION` | Optional frontend map tile provider and required attribution |
 
 The default map uses OpenStreetMap tiles and its attribution. Respect the selected provider's usage policy before a public deployment. Do not use a long-lived TURN username/password: the backend derives expiring credentials from the coturn shared secret.
+
+Cloudinary stores explicitly saved image files, not user accounts, passwords, GPS coordinates, reports or other structured records. Those remain in MongoDB. Saved images use authenticated Cloudinary delivery with signed view links; anyone who obtains a signed link may view the image until it is deleted. Delete the saved record to remove its image. Live-guide frames are not retained. Configure Cloudinary credentials in the backend environment before enabling save-photo, document-image or hazard-photo uploads.
 
 ## Create the first administrator
 
@@ -113,7 +117,7 @@ The Node test suite covers voice intent mapping, Spanish/Telugu/Hindi commands, 
 - Voice commands include “hello assistant,” “go to the home page,” “take me to my dashboard,” “open settings,” “go back,” “read this page for me,” “read the next section,” “repeat that,” “stop speaking,” “scroll down,” “focus field destination,” “type the library into destination,” “open camera,” and “take a photo.” The assistant shows listening, processing, speaking and error states, and provides visible stop, cancel and repeat controls. Say “confirm” to proceed with actions that send, save, call, report, or delete; say “cancel that” to cancel a pending action. Password fields cannot be dictated. Camera use requires browser permission, while file pickers and some native dialogs still require a direct tap or browser confirmation.
 - On-device speech recognition performance depends on the device, available memory, and browser audio support. Voice controls have visible, keyboard-accessible alternatives.
 - Spanish support is being rolled out in phases. Core dashboard/navigation labels, speech, OCR, AI prompts and saved preferences support Spanish now; remaining fixed interface copy and feature instructions still fall back to English while further Spanish localization is completed.
-- OCR needs a network connection the first time a language's recognition data is downloaded. OCR runs in the browser; camera source images are not stored by BALA.
+- OCR needs a network connection the first time a language's recognition data is downloaded. OCR runs in the browser; source scans are not stored unless the user explicitly saves the document image and extracted text.
 - On-device Whisper downloads its multilingual model the first time you use the fallback. The model is cached by your browser; audio transcription then runs on your device and the audio is not sent to BALA or a speech-recognition service. You need an internet connection for the initial model download and enough device memory to run it. Whisper recording is push-to-talk, with a 15-second limit per recording.
 - AI descriptions, obstacle detection, currency extraction and community reports can be wrong or incomplete. Use ordinary mobility aids and verify financial details.
 - BALA's nearby hazard alerts are not turn-by-turn directions. Google Maps provides walking directions only after the user opens its link; BALA cannot verify step-free access, route accessibility or safety. Opening Google Maps shares the entered destination and current coordinates with Google.
