@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import api from '../services/api.js';
 import { useAuth } from '../context/AuthContext.jsx';
+import { getCallVideoConstraints } from '../services/callMedia.js';
 
 export function useWebRTC(callId, socket) {
   const { user } = useAuth();
@@ -42,7 +43,10 @@ export function useWebRTC(callId, socket) {
         if (disposed) return;
         const call = callResponse.data.data.call;
         const isCaller = user.id === (call.user.id || call.user._id);
-        const media = await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
+        const media = await navigator.mediaDevices.getUserMedia({
+          audio: true,
+          video: getCallVideoConstraints(isCaller),
+        });
         if (disposed) {
           media.getTracks().forEach((track) => track.stop());
           return;

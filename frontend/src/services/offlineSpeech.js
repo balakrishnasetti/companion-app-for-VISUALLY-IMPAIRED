@@ -25,12 +25,12 @@ function getWorker() {
   return worker;
 }
 
-export function transcribeOfflineAudio(audio, onProgress) {
+export function transcribeOfflineAudio(audio, language, onProgress) {
   return new Promise((resolve, reject) => {
     const id = ++requestId;
     pending.set(id, { resolve, reject, onProgress });
     try {
-      getWorker().postMessage({ type: 'transcribe', requestId: id, audio }, [audio.buffer]);
+      getWorker().postMessage({ type: 'transcribe', requestId: id, audio, language }, [audio.buffer]);
     } catch (error) {
       pending.delete(id);
       reject(error);

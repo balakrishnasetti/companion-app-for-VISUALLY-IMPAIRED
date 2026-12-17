@@ -8,7 +8,7 @@ function rateLimitError(retryAfterSeconds) {
     : ' Wait briefly before trying again.';
   return new ApiError(
     503,
-    `The OpenAI vision API rate limit has been reached. This is a provider project limit, not a BALA login error.${delayMessage} If it continues, check your OpenAI project rate limits and usage; repeated requests will not clear an exhausted limit.`,
+    `The configured vision provider's rate limit has been reached. This is a provider usage limit, not a BALA login error.${delayMessage} If it continues, check the provider's project limits and usage; repeated requests will not clear an exhausted limit.`,
     { providerRateLimit: true, retryAfterSeconds },
   );
 }
@@ -51,7 +51,10 @@ async function describeImage(imageData, task, language = 'en') {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 25000);
   try {
-    const response = await fetch(`${(process.env.AI_BASE_URL || 'https://api.openai.com/v1').replace(/\/$/, '')}/chat/completions`, {
+    const baseUrl = (process.env.AI_BASE_URL || 'https://api.openai.com/v1').replace(/\/$/, '');
+    const imageUrl = { url: imageData };
+    if (new URL(baseUrl).hostname !== 'generativelanguage.googleapis.com') imageUrl.detail = 'high';
+    const response = await fetch(`${baseUrl}/chat/completions`, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${process.env.AI_API_KEY}`,
@@ -66,7 +69,7 @@ async function describeImage(imageData, task, language = 'en') {
           role: 'user',
           content: [
             { type: 'text', text: `${task} Answer concisely for a visually impaired person, in language code "${language}" (${LANGUAGE_NAMES[language] || 'English'}). State uncertainty; never claim a scene or safety prediction is certain, and never invent financial amounts.` },
-            { type: 'image_url', image_url: { url: imageData, detail: 'high' } },
+            { type: 'image_url', image_url: imageUrl },
           ],
         }],
       }),
@@ -74,18 +77,22 @@ async function describeImage(imageData, task, language = 'en') {
     const result = await response.json().catch(() => ({}));
     if (!response.ok) {
       console.error(`AI image provider returned HTTP ${response.status}${result.error?.code ? ` (${result.error.code})` : ''}.`);
-      if (response.status === 401) throw new ApiError(503, 'OpenAI rejected the API key. Check that AI_API_KEY in backend/.env is current, has no surrounding quotes or spaces, and then restart the backend.');
-      if (response.status === 403) throw new ApiError(503, 'This OpenAI key or project does not have permission to use the configured image model. Check project access and API organization settings.');
-      if (response.status === 429 && ['insufficient_quota', 'billing_hard_limit_reached'].includes(result.error?.code)) {
-        throw new ApiError(503, 'The OpenAI API key was accepted, but this project has no available API quota. Enable API billing or increase the project usage limit, then try again.');
+      if (response.status === 401) throw new ApiError(503, 'The configured vision provider rejected the API key. Check that AI_API_KEY in backend/.env is current, has no surrounding quotes or spaces, and then restart the backend.');
+      if (response.status === 403) throw new ApiError(503, 'This API key or project does not have permission to use the configured image model. Check provider project access and model availability.');
+      const providerError = `${result.error?.code || ''} ${result.error?.message || ''}`;
+      if (response.status === 429 && (
+        ['insufficient_quota', 'billing_hard_limit_reached'].includes(result.error?.code)
+        || /quota.{0,40}(?:exceed|exhaust|unavailable)|(?:exceed|exhaust).{0,40}quota/i.test(providerError)
+      )) {
+        throw new ApiError(503, 'The API key was accepted, but this project has no available API quota. Check the configured provider’s quota or billing, then try again.');
       }
       if (response.status === 429) {
         const retryAfterSeconds = retryDelaySeconds(response) || 5;
         providerCooldownUntil = Date.now() + retryAfterSeconds * 1000;
         throw rateLimitError(retryAfterSeconds);
       }
-      if (response.status === 404) throw new ApiError(503, 'The configured OpenAI model was not found. Check AI_MODEL in backend/.env; gpt-4o-mini supports image input.');
-      if (response.status === 400) throw new ApiError(502, 'OpenAI rejected the image request. Check the configured model and try a different, clear JPEG photo.');
+      if (response.status === 404) throw new ApiError(503, 'The configured vision model was not found. Check AI_MODEL in backend/.env and confirm that the model supports image input.');
+      if (response.status === 400) throw new ApiError(502, 'The configured vision provider rejected the image request. Check the model settings and try a different, clear JPEG photo.');
       throw new ApiError(502, 'The AI service could not process this image. Please try again.');
     }
     const text = result.choices?.[0]?.message?.content?.trim();

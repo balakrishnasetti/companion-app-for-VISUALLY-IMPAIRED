@@ -15,6 +15,14 @@ export function parseVoiceUiCommand(phrase) {
   if (/^(?:repeat (?:that|it|yourself|the last response)|say that again|repeat again)[.!?]*$/i.test(command)) return { action: 'REPEAT_RESPONSE' };
   if (/^(?:stop speaking|be quiet|silence)[.!?]*$/i.test(command)) return { action: 'STOP_SPEAKING' };
   if (/^(?:stop listening|stop listening to me)[.!?]*$/i.test(command)) return { action: 'STOP_LISTENING' };
+  if (/^(?:log ?out|sign ?out|logout)[.!?]*$/i.test(command)) return { action: 'ACTIVATE_CONTROL', target: 'sign out' };
+  if (/^(?:mute|mute (?:the )?(?:call|microphone|audio)|unmute|unmute (?:the )?(?:call|microphone|audio))[.!?]*$/i.test(command)) {
+    return { action: 'ACTIVATE_CONTROL', target: command.toLowerCase().startsWith('unmute') ? 'unmute' : 'mute' };
+  }
+  if (/^(?:accept|end|join) (?:the )?call[.!?]*$/i.test(command)) {
+    const verb = command.split(/\s+/)[0].toLowerCase();
+    return { action: 'ACTIVATE_CONTROL', target: `${verb} call` };
+  }
   if (/^(?:hello(?: assistant)?|hi(?: assistant)?|hey assistant)[.!?]*$/i.test(command)) return { action: 'GREETING' };
   if (/^(?:scroll|move) (?:the page )?(up|down)[.!?]*$|^(?:desplázate|desplazar|desplázate hacia|baja|sube) (?:hacia )?(arriba|abajo)[.!?]*$|^(?:नीचे|ऊपर) स्क्रॉल करें[.!?]*$|^(?:కిందికి|పైకి) స్క్రోల్ చేయి[.!?]*$/i.test(command)) {
     const direction = /\b(?:up|arriba|ऊपर|పైకి)\b/i.test(command) ? 'up' : 'down';
@@ -39,11 +47,11 @@ export function parseVoiceUiCommand(phrase) {
   const checkMatch = command.match(/^(check|uncheck|enable|disable) (?:the )?(?:checkbox|option|setting )?(.+)$/i);
   if (checkMatch) return { action: 'SET_CHECKED', checked: ['check', 'enable'].includes(checkMatch[1].toLowerCase()), target: checkMatch[2].replace(/[.!?]+$/, '').trim() };
 
-  const activateMatch = command.match(/^(activate|click|press|tap|open|start|ask|submit|send|save|delete|remove|call|dial) (?:the )?(?:button|link|control )?(.+)$/i);
+  const activateMatch = command.match(/^(activate|click|press|tap|open|start|ask|submit|send|save|delete|remove|call|dial|accept|end|join) (?:the )?(?:button|link|control )?(.+)$/i);
   if (activateMatch) {
     const verb = activateMatch[1].toLowerCase();
     const target = activateMatch[2].replace(/[.!?]+$/, '').trim().toLowerCase();
-    const fullLabelVerbs = ['submit', 'send', 'save', 'delete', 'remove', 'call', 'dial', 'ask'];
+    const fullLabelVerbs = ['submit', 'send', 'save', 'delete', 'remove', 'call', 'dial', 'ask', 'accept', 'end', 'join'];
     return { action: 'ACTIVATE_CONTROL', target: fullLabelVerbs.includes(verb) ? `${verb} ${target}` : target };
   }
   return null;
@@ -193,13 +201,10 @@ export function executeVoiceUiCommand(command) {
     return { message: `${command.checked ? 'Checked' : 'Unchecked'} ${controlName(element) || 'the option'}.` };
   }
 
-  const label = controlName(element);
-  if (/\b(?:take a photo|upload|choose .*file|open camera)\b/i.test(label)) {
-    return { error: 'Your browser only opens the camera or file picker after a direct tap. Please use the visible control.' };
-  }
   if (element instanceof HTMLInputElement && element.type === 'file') {
     return { error: 'Your browser only opens the camera or file picker after a direct tap. Please use the visible control.' };
   }
+  const label = controlName(element);
   if (CONFIRMATION_REQUIRED.test(label)) {
     return { confirmationRequired: true, element, label };
   }

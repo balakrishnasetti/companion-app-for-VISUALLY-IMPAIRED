@@ -1,23 +1,42 @@
 import { pipeline } from '@huggingface/transformers';
 
-const MODEL_ID = 'onnx-community/whisper-tiny';
+const TINY_MODEL_ID = 'onnx-community/whisper-tiny';
+const BASE_MODEL_ID = 'onnx-community/whisper-base';
 let transcriberPromise;
+
+async function loadTranscriber(modelId, requestId) {
+  self.postMessage({ type: 'progress', requestId, message: 'Preparing the offline speech model…' });
+  return pipeline('automatic-speech-recognition', modelId, {
+    dtype: 'q4',
+    progress_callback: (progress) => {
+      if (progress.status === 'progress' && progress.total) {
+        const percent = Math.round((progress.loaded / progress.total) * 100);
+        self.postMessage({
+          type: 'progress',
+          requestId,
+          message: `Downloading the offline speech model (${percent}%). This is needed only the first time.`,
+        });
+      }
+    },
+  });
+}
 
 async function getTranscriber(requestId) {
   if (!transcriberPromise) {
-    self.postMessage({ type: 'progress', requestId, message: 'Preparing the offline speech model…' });
-    transcriberPromise = pipeline('automatic-speech-recognition', MODEL_ID, {
-      dtype: 'q4',
-      progress_callback: (progress) => {
-        if (progress.status === 'progress' && progress.total) {
-          const percent = Math.round((progress.loaded / progress.total) * 100);
-          self.postMessage({
-            type: 'progress',
-            requestId,
-            message: `Downloading the offline speech model (${percent}%). This is needed only the first time.`,
-          });
-        }
-      },
+    transcriberPromise = (async () => {
+      try {
+        return await loadTranscriber(TINY_MODEL_ID, requestId);
+      } catch {
+        self.postMessage({
+          type: 'progress',
+          requestId,
+          message: 'Whisper tiny could not be loaded. Trying the larger Whisper base model…',
+        });
+        return loadTranscriber(BASE_MODEL_ID, requestId);
+      }
+    })().catch((error) => {
+      transcriberPromise = undefined;
+      throw error;
     });
   }
   return transcriberPromise;
@@ -30,6 +49,7 @@ self.onmessage = async ({ data }) => {
     self.postMessage({ type: 'progress', requestId: data.requestId, message: 'Transcribing on this device…' });
     const result = await transcriber(data.audio, {
       task: 'transcribe',
+      language: data.language,
       sampling_rate: 16_000,
       temperature: 0,
       num_beams: 5,

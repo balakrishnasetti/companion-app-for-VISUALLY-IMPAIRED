@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useLocation } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { createWorker } from 'tesseract.js';
 import { AlertTriangle, Camera, Check, CircleHelp, FileText, ImagePlus, LoaderCircle, Pause, Play, RotateCcw, Save, Square, Volume2, WalletCards, Eye, Accessibility } from 'lucide-react';
 import FeatureHeader from '../components/FeatureHeader.jsx';
@@ -83,19 +83,94 @@ function useSpeak() {
   return speak;
 }
 
-function CameraCapture({ onCapture, onError, onReady }) {
+function CameraCapture({ onCapture, onError, onReady, autoOpenKey, autoCapture = false }) {
   const videoRef = useRef(null);
+  const captureRef = useRef(null);
+  const onCaptureRef = useRef(onCapture);
+  const onErrorRef = useRef(onError);
+  const onReadyRef = useRef(onReady);
+  const autoCaptureRef = useRef(autoCapture);
+  const autoOpenKeyRef = useRef('');
+  const captureScheduledRef = useRef(false);
   const [stream, setStream] = useState(null);
 
+  onCaptureRef.current = onCapture;
+  onErrorRef.current = onError;
+  onReadyRef.current = onReady;
+  autoCaptureRef.current = autoCapture;
+
+  const capturePhoto = useCallback(() => {
+    const video = videoRef.current;
+    if (!video?.videoWidth || !video.videoHeight || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
+      onErrorRef.current('The camera is not ready yet. Wait for the preview, then say “take a photo”.');
+      return;
+    }
+    const scale = Math.min(1, 1400 / Math.max(video.videoWidth, video.videoHeight));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+    canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+    const context = canvas.getContext('2d');
+    if (!context) {
+      onErrorRef.current('The camera image could not be captured. Please try again.');
+      return;
+    }
+    context.drawImage(video, 0, 0, canvas.width, canvas.height);
+    const image = canvas.toDataURL('image/jpeg', 0.82);
+    stream?.getTracks().forEach((track) => track.stop());
+    setStream(null);
+    onErrorRef.current('');
+    onCaptureRef.current(image);
+  }, [stream]);
+  captureRef.current = capturePhoto;
+
   useEffect(() => {
-    if (videoRef.current && stream) videoRef.current.srcObject = stream;
-    return () => stream?.getTracks().forEach((track) => track.stop());
+    if (!stream || !videoRef.current) return undefined;
+    const video = videoRef.current;
+    video.srcObject = stream;
+    let active = true;
+    let captureFrame = 0;
+    let announcedReady = false;
+    const onVideoReady = () => {
+      if (!active || announcedReady || !video.videoWidth || !video.videoHeight) return;
+      announcedReady = true;
+      if (autoCaptureRef.current && !captureScheduledRef.current) {
+        captureScheduledRef.current = true;
+        autoCaptureRef.current = false;
+        onReadyRef.current('The camera is ready. Taking a photo now.');
+        captureFrame = window.requestAnimationFrame(() => {
+          if (active) captureRef.current?.();
+        });
+        return;
+      }
+      onReadyRef.current('Camera is ready. Say “take a photo” when you are ready.');
+    };
+    const onPlaybackError = (problem) => {
+      if (active) onErrorRef.current(`The camera preview could not start: ${problem.message || 'Please check your browser settings.'}`);
+    };
+    video.addEventListener('loadedmetadata', onVideoReady);
+    video.addEventListener('canplay', onVideoReady);
+    void video.play().then(onVideoReady).catch(onPlaybackError);
+    if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) onVideoReady();
+    return () => {
+      active = false;
+      window.cancelAnimationFrame(captureFrame);
+      video.removeEventListener('loadedmetadata', onVideoReady);
+      video.removeEventListener('canplay', onVideoReady);
+      stream.getTracks().forEach((track) => track.stop());
+    };
   }, [stream]);
 
+  useEffect(() => {
+    if (!autoOpenKey || autoOpenKeyRef.current === autoOpenKey) return;
+    autoOpenKeyRef.current = autoOpenKey;
+    void openCamera();
+  }, [autoOpenKey]);
+
   const openCamera = async () => {
-    onError('');
+    onErrorRef.current('');
+    captureScheduledRef.current = false;
     if (!navigator.mediaDevices?.getUserMedia) {
-      onError('Camera access is unavailable in this browser. Use the photo upload control instead.');
+      onErrorRef.current('Camera access is unavailable in this browser. Use the photo upload control instead.');
       return;
     }
     try {
@@ -104,33 +179,14 @@ function CameraCapture({ onCapture, onError, onReady }) {
         audio: false,
       });
       setStream(nextStream);
-      onReady('Camera is ready. Say “take a photo” when you are ready.');
     } catch (problem) {
       const message = problem.name === 'NotAllowedError'
         ? 'Camera permission was denied. Allow camera access in your browser settings and try again.'
         : problem.name === 'NotFoundError'
           ? 'No camera was found on this device.'
           : `The camera could not be opened: ${problem.message || 'Please check your browser and device settings.'}`;
-      onError(message);
+      onErrorRef.current(message);
     }
-  };
-
-  const capturePhoto = () => {
-    const video = videoRef.current;
-    if (!video?.videoWidth || !video.videoHeight) {
-      onError('The camera is not ready yet. Wait for the preview, then say “take a photo”.');
-      return;
-    }
-    const scale = Math.min(1, 1400 / Math.max(video.videoWidth, video.videoHeight));
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
-    canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
-    canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
-    const image = canvas.toDataURL('image/jpeg', 0.82);
-    stream?.getTracks().forEach((track) => track.stop());
-    setStream(null);
-    onError('');
-    onCapture(image);
   };
 
   return (
@@ -144,7 +200,7 @@ function CameraCapture({ onCapture, onError, onReady }) {
           </div>
         </>
       ) : (
-        <button type="button" className="button button-outline" onClick={openCamera}><Camera size={16} />Open camera</button>
+        <button type="button" className="button button-outline" onClick={() => void openCamera()}><Camera size={16} />Open camera</button>
       )}
     </div>
   );
@@ -153,6 +209,7 @@ function CameraCapture({ onCapture, onError, onReady }) {
 export default function CameraTask({ type }) {
   const task = tasks[type];
   const location = useLocation();
+  const navigate = useNavigate();
   const { user } = useAuth();
   const { language } = useLanguage();
   const speak = useSpeak();
@@ -167,6 +224,24 @@ export default function CameraTask({ type }) {
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
   const [history, setHistory] = useState([]);
+  const [voiceCameraRequest, setVoiceCameraRequest] = useState(() => ({
+    key: location.key,
+    action: location.state?.voiceAction || '',
+  }));
+  const reportCameraError = useCallback((message) => {
+    setError(message);
+    if (message) speak(message);
+  }, [speak]);
+
+  useEffect(() => {
+    const action = location.state?.voiceAction;
+    if (!action) return;
+    setVoiceCameraRequest({ key: location.key, action });
+    navigate(location.pathname, {
+      replace: true,
+      state: { ...location.state, voiceAction: undefined },
+    });
+  }, [location.key, location.pathname, location.state, navigate]);
 
   useEffect(() => {
     if (!retryUntil) {
@@ -205,17 +280,19 @@ export default function CameraTask({ type }) {
     }
   };
 
-  const analyze = async () => {
-    if (busy || retryAfter > 0) return;
+  const analyze = async (sourceImage = image) => {
+    if (busy || retryAfter > 0 || !sourceImage) return;
     setBusy(true);
     setError('');
     setResult('');
     try {
-      const response = await api.post(task.endpoint, { image, language });
+      const response = await api.post(task.endpoint, { image: sourceImage, language });
       setResult(response.data.data.text);
       speak(response.data.data.text);
     } catch (problem) {
-      setError(apiMessage(problem));
+      const message = apiMessage(problem);
+      setError(message);
+      speak(message);
       if (problem.response?.data?.errors?.providerRateLimit) {
         const headerDelay = Number(problem.response.headers?.['retry-after']);
         const detailsDelay = Number(problem.response.data.errors.retryAfterSeconds);
@@ -284,11 +361,14 @@ export default function CameraTask({ type }) {
   };
 
   const useCapturedImage = (capturedImage) => {
+    const autoAnalyze = voiceCameraRequest.action === 'CAPTURE_AND_ANALYZE';
+    if (autoAnalyze) setVoiceCameraRequest({ key: location.key, action: '' });
     setImage(capturedImage);
     setImageName('Camera capture');
     setResult('');
     setSaved(false);
     if (type === 'document') void recognizeText(capturedImage);
+    else if (autoAnalyze) void analyze(capturedImage);
     else speak('Photo captured. Say “ask BALA” when you are ready to analyze it.');
   };
 
@@ -298,16 +378,16 @@ export default function CameraTask({ type }) {
         <FeatureHeader titleKey="documentTitle" description="Take a photo or upload a document image. Text is recognized on this device and is only saved if you choose." icon={FileText} />
         <div className="tool-layout">
           <section className="tool-card"><h2>Choose a document</h2><p className="muted-copy">OCR language: {LANGUAGE_BY_CODE[language]?.label || 'English'}. Processing runs in your browser.</p>
-            <CameraCapture onCapture={useCapturedImage} onError={setError} onReady={speak} />
+            <CameraCapture onCapture={useCapturedImage} onError={reportCameraError} onReady={speak} />
             <input ref={fileRef} className="sr-only" type="file" accept="image/*" capture="environment" aria-label="Take or upload document image" onChange={(event) => chooseFile(event.target.files?.[0])} />
             <button type="button" className="upload-zone" onClick={() => fileRef.current?.click()}><span className="upload-icon"><Camera size={22} /></span><strong>Take a photo or upload</strong><span>Tap here to use your camera or select an image</span><span className="upload-badges"><span><Camera size={14} /> CAMERA</span><span><ImagePlus size={14} /> IMAGE</span></span></button>
             {image && <div className="selected-image"><img src={image} alt={`Selected document: ${imageName}`} /><div><strong>{imageName}</strong><span>Ready to read</span></div></div>}
-            {image && <button type="button" className="button button-dark full-button" onClick={recognizeText} disabled={busy}>{busy ? <><LoaderCircle className="spin" size={17} /> Recognizing text — {progress}%</> : <><FileText size={16} /> Read document text</>}</button>}
+            {image && <button type="button" className="button button-dark full-button" onClick={() => void recognizeText()} disabled={busy}>{busy ? <><LoaderCircle className="spin" size={17} /> Recognizing text — {progress}%</> : <><FileText size={16} /> Read document text</>}</button>}
             {result && <div className="document-result"><label htmlFor="ocr-result">Recognized text</label><textarea id="ocr-result" rows="8" value={result} onChange={(event) => setResult(event.target.value)} /><div className="result-actions"><button type="button" className="button button-outline" onClick={() => speak(result)}><Volume2 size={16} /> Read aloud</button><button type="button" className="button button-outline" onClick={() => window.speechSynthesis?.pause()}><Pause size={15} /> Pause</button><button type="button" className="button button-outline" onClick={() => window.speechSynthesis?.resume()}><Play size={15} /> Resume</button><button type="button" className="button button-outline" onClick={() => window.speechSynthesis?.cancel()}><Square size={14} /> Stop</button><button type="button" className="button button-lime" onClick={saveDocument} disabled={busy || saved}><Save size={15} /> {saved ? 'Saved' : 'Save to history'}</button></div><p className="privacy-note"><CircleHelp size={15} />This text is not saved unless you press “Save to history”.</p></div>}
           </section>
           <aside className="side-card"><span className="side-card-icon"><ShieldCheckIcon /></span><h3>Your document stays private</h3><p>Text recognition takes place in this browser. The original image is not sent to BALA's server.</p><div className="side-divider" /><h3>Tips for a clearer scan</h3><ul><li>Lay the page on a flat surface</li><li>Use even, bright lighting</li><li>Keep the whole page in frame</li><li>Use the right language setting</li></ul></aside>
         </div>
-        {error && <div className="inline-error" role="alert"><AlertTriangle size={17} />{error}<button type="button" onClick={recognizeText}>Try again</button></div>}
+        {error && <div className="inline-error" role="alert"><AlertTriangle size={17} />{error}<button type="button" onClick={() => void recognizeText()}>Try again</button></div>}
         <section className="history-section"><div className="section-subheading"><div><h2>Saved document history</h2><p>Only documents you chose to save appear here.</p></div></div>{history.length ? <ul className="history-list">{history.map((item) => <li key={item._id}><span className="history-icon"><FileText size={18} /></span><span><strong>{item.name}</strong><small>{new Date(item.createdAt).toLocaleDateString()}</small></span><button className="text-button" type="button" onClick={() => removeDocument(item._id)} aria-label={`Delete ${item.name}`}>Delete</button></li>)}</ul> : <p className="empty-state">No saved documents yet.</p>}</section>
       </div>
     );
@@ -318,15 +398,24 @@ export default function CameraTask({ type }) {
       <FeatureHeader titleKey={task.titleKey} description={task.description} icon={task.icon} />
       <div className="tool-layout">
         <section className="tool-card"><h2>Capture or choose an image</h2><p className="muted-copy">Images are sent securely to the configured AI service through BALA's backend for analysis.</p>
-          <CameraCapture onCapture={useCapturedImage} onError={setError} onReady={speak} />
+          <CameraCapture
+            onCapture={useCapturedImage}
+            onError={reportCameraError}
+            onReady={(message) => {
+              speak(message);
+              if (voiceCameraRequest.action === 'OPEN_CAMERA') setVoiceCameraRequest({ key: location.key, action: '' });
+            }}
+            autoOpenKey={type !== 'document' && voiceCameraRequest.action ? voiceCameraRequest.key : ''}
+            autoCapture={voiceCameraRequest.action === 'CAPTURE_AND_ANALYZE'}
+          />
           <input ref={fileRef} className="sr-only" type="file" accept="image/*" capture="environment" aria-label="Take or upload an image" onChange={(event) => chooseFile(event.target.files?.[0])} />
           <button type="button" className="upload-zone" onClick={() => fileRef.current?.click()}><span className="upload-icon"><Camera size={22} /></span><strong>Take a photo or upload</strong><span>Use your camera or choose an image from this device</span><span className="upload-badges"><span><Camera size={14} /> CAMERA</span><span><ImagePlus size={14} /> IMAGE</span></span></button>
           {image && <div className="selected-image"><img src={image} alt={`Selected image: ${imageName}`} /><div><strong>{imageName}</strong><span>Ready for BALA</span></div></div>}
-          {image && <button type="button" className="button button-dark full-button" onClick={analyze} disabled={busy || retryAfter > 0}>{busy ? <><LoaderCircle className="spin" size={17} />{task.loading}</> : retryAfter > 0 ? `Try again in ${retryAfter}s` : <><Eye size={16} /> Ask BALA</>}</button>}
-          {error && <div className="inline-error" role="alert"><AlertTriangle size={17} /><span>{error}</span>{image && <button type="button" onClick={analyze} disabled={busy || retryAfter > 0}>{retryAfter > 0 ? `Try again in ${retryAfter}s` : 'Try again'}</button>}</div>}
-          {result && <div className="vision-result" role="status"><div className="result-heading"><span><Check size={16} /> BALA's description</span><span className="uncertainty-label"><CircleHelp size={14} /> Please verify</span></div><p>{result}</p><div className="result-actions"><button type="button" className="button button-outline" onClick={() => speak(result)}><Volume2 size={16} /> Read aloud</button><button type="button" className="button button-outline" onClick={() => window.speechSynthesis?.pause()}><Pause size={15} /> Pause</button><button type="button" className="button button-outline" onClick={() => window.speechSynthesis?.resume()}><Play size={15} /> Resume</button><button type="button" className="button button-outline" onClick={() => window.speechSynthesis?.cancel()}><Square size={14} /> Stop</button><button type="button" className="button button-quiet" onClick={analyze} disabled={busy}><RotateCcw size={15} /> Retry</button></div></div>}
+          {image && <button type="button" className="button button-dark full-button" onClick={() => void analyze()} disabled={busy || retryAfter > 0}>{busy ? <><LoaderCircle className="spin" size={17} />{task.loading}</> : retryAfter > 0 ? `Try again in ${retryAfter}s` : <><Eye size={16} /> Ask BALA</>}</button>}
+          {error && <div className="inline-error" role="alert"><AlertTriangle size={17} /><span>{error}</span>{image && <button type="button" onClick={() => void analyze()} disabled={busy || retryAfter > 0}>{retryAfter > 0 ? `Try again in ${retryAfter}s` : 'Try again'}</button>}</div>}
+          {result && <div className="vision-result" role="status"><div className="result-heading"><span><Check size={16} /> BALA's description</span><span className="uncertainty-label"><CircleHelp size={14} /> Please verify</span></div><p>{result}</p><div className="result-actions"><button type="button" className="button button-outline" onClick={() => speak(result)}><Volume2 size={16} /> Read aloud</button><button type="button" className="button button-outline" onClick={() => window.speechSynthesis?.pause()}><Pause size={15} /> Pause</button><button type="button" className="button button-outline" onClick={() => window.speechSynthesis?.resume()}><Play size={15} /> Resume</button><button type="button" className="button button-outline" onClick={() => window.speechSynthesis?.cancel()}><Square size={14} /> Stop</button><button type="button" className="button button-quiet" onClick={() => void analyze()} disabled={busy}><RotateCcw size={15} /> Retry</button></div></div>}
         </section>
-        <aside className="side-card"><span className="side-card-icon"><CircleHelp size={20} /></span><h3>Keep this in mind</h3><p>{task.caution}</p><div className="side-divider" /><h3>Your privacy matters</h3><p>Images are used for this request only and are not saved in your BALA document history.</p></aside>
+        <aside className="side-card"><span className="side-card-icon"><CircleHelp size={20} /></span><h3>Keep this in mind</h3><p>{task.caution}</p><div className="side-divider" /><h3>Your privacy matters</h3><p>Images are sent to the server's configured AI provider for analysis and are not saved in BALA history. Review that provider's data terms before sending personal or sensitive images.</p></aside>
       </div>
     </div>
   );

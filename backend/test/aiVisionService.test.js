@@ -51,7 +51,7 @@ test('AI vision reports provider rate limits with retry timing', async () => {
       (error) => error.statusCode === 503
         && error.details.providerRateLimit === true
         && error.details.retryAfterSeconds === 7
-        && /project rate limits/.test(error.message),
+        && /project limits/.test(error.message),
     );
   } finally {
     if (previous.key === undefined) delete process.env.AI_API_KEY;
@@ -122,4 +122,110 @@ test('AI vision distinguishes exhausted quota from a temporary rate limit', asyn
 test('AI vision reads provider request reset durations', () => {
   const headers = new Headers({ 'x-ratelimit-reset-requests': '1s' });
   assert.equal(retryDelaySeconds({ headers }), 1);
+});
+
+test('Gemini receives its documented base64 image payload without the undocumented detail field', async () => {
+  const previous = {
+    key: process.env.AI_API_KEY,
+    baseUrl: process.env.AI_BASE_URL,
+    model: process.env.AI_MODEL,
+    fetch: global.fetch,
+  };
+  let requestUrl;
+  let requestBody;
+  process.env.AI_API_KEY = 'test-only-placeholder';
+  process.env.AI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/openai/';
+  process.env.AI_MODEL = 'gemini-3.8-flash';
+  global.fetch = async (url, options) => {
+    requestUrl = url;
+    requestBody = JSON.parse(options.body);
+    return {
+      ok: true,
+      json: async () => ({ choices: [{ message: { content: 'A test image description.' } }] }),
+    };
+  };
+  try {
+    const response = await describeImage('data:image/jpeg;base64,dGVzdA==', 'Describe the image.', 'te');
+    assert.equal(response.text, 'A test image description.');
+    assert.equal(requestUrl, 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions');
+    assert.equal(requestBody.model, 'gemini-3.8-flash');
+    assert.deepEqual(requestBody.messages[0].content[1], {
+      type: 'image_url',
+      image_url: { url: 'data:image/jpeg;base64,dGVzdA==' },
+    });
+  } finally {
+    if (previous.key === undefined) delete process.env.AI_API_KEY;
+    else process.env.AI_API_KEY = previous.key;
+    if (previous.baseUrl === undefined) delete process.env.AI_BASE_URL;
+    else process.env.AI_BASE_URL = previous.baseUrl;
+    if (previous.model === undefined) delete process.env.AI_MODEL;
+    else process.env.AI_MODEL = previous.model;
+    global.fetch = previous.fetch;
+  }
+});
+
+test('OpenAI-compatible providers retain high image detail and errors stay provider-neutral', async () => {
+  const previous = {
+    key: process.env.AI_API_KEY,
+    baseUrl: process.env.AI_BASE_URL,
+    model: process.env.AI_MODEL,
+    fetch: global.fetch,
+  };
+  process.env.AI_API_KEY = 'test-only-placeholder';
+  process.env.AI_BASE_URL = 'https://api.openai.com/v1';
+  process.env.AI_MODEL = 'test-model';
+  global.fetch = async (_url, options) => {
+    const body = JSON.parse(options.body);
+    assert.equal(body.messages[0].content[1].image_url.detail, 'high');
+    return {
+      ok: false,
+      status: 401,
+      headers: new Headers(),
+      json: async () => ({ error: { message: 'Unauthorized' } }),
+    };
+  };
+  try {
+    await assert.rejects(
+      describeImage('data:image/jpeg;base64,dGVzdA==', 'Describe the image.'),
+      (error) => error.statusCode === 503
+        && /configured vision provider rejected/.test(error.message)
+        && !/OpenAI/.test(error.message),
+    );
+  } finally {
+    if (previous.key === undefined) delete process.env.AI_API_KEY;
+    else process.env.AI_API_KEY = previous.key;
+    if (previous.baseUrl === undefined) delete process.env.AI_BASE_URL;
+    else process.env.AI_BASE_URL = previous.baseUrl;
+    if (previous.model === undefined) delete process.env.AI_MODEL;
+    else process.env.AI_MODEL = previous.model;
+    global.fetch = previous.fetch;
+  }
+});
+
+test('AI vision reports provider quota exhaustion separately from temporary rate limits', async () => {
+  const previous = {
+    key: process.env.AI_API_KEY,
+    fetch: global.fetch,
+  };
+  process.env.AI_API_KEY = 'test-only-placeholder';
+  resetProviderCooldown();
+  global.fetch = async () => ({
+    ok: false,
+    status: 429,
+    headers: new Headers(),
+    json: async () => ({ error: { code: 'RESOURCE_EXHAUSTED', message: 'Quota exceeded.' } }),
+  });
+  try {
+    await assert.rejects(
+      describeImage('data:image/jpeg;base64,dGVzdA==', 'Describe the image.'),
+      (error) => error.statusCode === 503
+        && /no available API quota/.test(error.message)
+        && !error.details,
+    );
+  } finally {
+    if (previous.key === undefined) delete process.env.AI_API_KEY;
+    else process.env.AI_API_KEY = previous.key;
+    global.fetch = previous.fetch;
+    resetProviderCooldown();
+  }
 });

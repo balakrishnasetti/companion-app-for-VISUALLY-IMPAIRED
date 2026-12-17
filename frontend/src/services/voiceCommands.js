@@ -118,6 +118,7 @@ export function normalizeVoiceCommand(phrase) {
 
 export const VOICE_INTENT_PATHS = {
   SCENE_DESCRIPTION: '/app/scene',
+  AI_LIVE_GUIDE: '/app/live-guide',
   OBSTACLE_DETECTION: '/app/obstacles',
   DOCUMENT_READER: '/app/document',
   BILL_READER: '/app/currency',
@@ -138,15 +139,41 @@ export const VOICE_INTENT_PATHS = {
   ADMIN_DASHBOARD: '/app/admin',
 };
 
+export const VOICE_INTENTS = Object.freeze([
+  ...Object.keys(VOICE_INTENT_PATHS),
+  'STOP',
+  'HELP',
+  'UNKNOWN',
+]);
+
 export function findVoiceIntent(phrase) {
   const command = phrase.replace(WAKE_WORD_PREFIX, '').trim();
   const pageCommand = command.match(/^(?:please\s+)?(?:open|go to|show|launch|take me to)\s+(?:the\s+|my\s+)?(.+?)[.!?]*$/i);
   const pageName = pageCommand?.[1]?.trim().toLowerCase();
-  if (/^(?:home|home page|dashboard|main page)$/.test(pageName || '')) return 'DASHBOARD';
-  if (/^(?:settings|settings page|preferences|accessibility settings)$/.test(pageName || '')) return 'SETTINGS';
+  const pageIntents = [
+    [/^(?:home|home page|dashboard|main page)$/, 'DASHBOARD'],
+    [/^(?:scene|scene page|scene description|surroundings|describe surroundings)$/, 'SCENE_DESCRIPTION'],
+    [/^(?:ai volunteer|ai guide|ai live guide|live guide|live volunteer guide)$/, 'AI_LIVE_GUIDE'],
+    [/^(?:obstacle|obstacles|obstacle page|obstacle detection|detect obstacles)$/, 'OBSTACLE_DETECTION'],
+    [/^(?:document|documents|document page|document reader|read document)$/, 'DOCUMENT_READER'],
+    [/^(?:currency|currency page|currency reader|bill reader|read currency)$/, 'BILL_READER'],
+    [/^(?:volunteer|volunteers|volunteer page|volunteer directory)$/, 'VOLUNTEER_REQUEST'],
+    [/^(?:map|hazard map)$/, 'HAZARD_MAP'],
+    [/^(?:hazards|hazard report|hazard reporting|report hazard)$/, 'REPORT_HAZARD'],
+    [/^(?:navigation|navigation alerts)$/, 'NAVIGATION'],
+    [/^(?:knowledge|knowledge library|learning library|learn)$/, 'KNOWLEDGE_LOOKUP'],
+    [/^(?:sos|emergency|emergency support)$/, 'SOS'],
+    [/^(?:contacts|trusted contacts)$/, 'TRUSTED_CONTACTS'],
+    [/^(?:notifications|notification page)$/, 'NOTIFICATIONS'],
+    [/^(?:settings|settings page|preferences|accessibility settings)$/, 'SETTINGS'],
+    [/^(?:admin|admin page|admin dashboard|administrator workspace)$/, 'ADMIN_DASHBOARD'],
+  ];
+  const pageIntent = pageIntents.find(([pattern]) => pattern.test(pageName || ''))?.[1];
+  if (pageIntent) return pageIntent;
   const rules = [
     ['DOCUMENT_READER', /\b(?:read|reed|red)\s+(?:it|this|that)\s+(?:out\s+)?(?:loud|aloud)\b|\b(?:read this aloud|read it aloud|read this to me)\b/i],
     ['SCENE_DESCRIPTION', /\b(?:what(?:'s| is) around me|what do you see|show me what (?:you|the camera) see|what does (?:my )?camera see|describe what is in front of me|describe my surroundings|describe (?:the )?(?:scene|area|place)|what am i looking at|tell me what you see)\b/i],
+    ['AI_LIVE_GUIDE', /\b(?:ai|artificial intelligence)\s+(?:volunteer|guide)\b|\bstart (?:the )?live guide\b/i],
     ['OBSTACLE_DETECTION', /\b(?:is (?:the )?path clear|check (?:the )?(?:path|way) for obstacles|what is in my (?:way|path)|check for obstacles|are there obstacles|any obstacles ahead)\b/i],
     ['VOLUNTEER_REQUEST', /\b(?:speak|talk) to a real person\b/i],
     ['HAZARD_MAP', /\bshow me the (?:hazard )?map\b/i],
@@ -214,7 +241,16 @@ export function isVolunteerConnectionRequest(phrase) {
     || /\b(?:volunteers?|human help|a person|someone)\b.*\b(?:connect|talk|speak|chat|call|request|send|contact)\b/i.test(command)
     || /\b(?:i need|i want|find me|get me|please get me)\b.*\b(?:volunteers?|human help|a person|someone to help)\b/i.test(command)
     || /వాలంటీర్.{0,24}(?:కావాలి|కనెక్ట్|మాట్లాడ|కలప)|(?:కనెక్ట్|మాట్లాడ|కలప).{0,24}వాలంటీర్|సహాయం.{0,12}కావాలి/i.test(command)
-    || /स्वयंसेवक.{0,24}(?:चाहिए|मिलाइए|मिलाएं|जोड़ें|बात)|(?:मिलाइए|मिलाएं|जोड़ें|बात).{0,24}स्वयंसेवक|मदद.{0,12}चाहिए/i.test(command);
+    || /स्वयंसेवक.{0,24}(?:चाहिए|मिलाइए|मिलाएं|जोड़ें|बात)|(?:मिलाइए|मिलाएं|जोड़ें|बात).{0,24}स्वयंसेवक|मदद.{0,12}चाहिए/i.test(command)
+    || /\b(?:con[eé]ctame|conectar|hablar|contactar|solicitar)\b.*\b(?:voluntari[oa]s?|persona|alguien|humano)\b/i.test(command);
+}
+
+export function getVolunteerConnectionChoice(phrase) {
+  const command = phrase.replace(WAKE_WORD_PREFIX, '').trim();
+  const wantsAi = /\b(?:ai|artificial intelligence)\b|gu[ií]a de ia|inteligencia artificial|కృత్రిమ మేధస్సు/i.test(command);
+  const wantsHuman = /\b(?:human|person|people|someone|real person)\b|persona|voluntari[oa] humano|మనిషి|వ్యక్తి|మానవ|मानव|इंसान/i.test(command);
+  if (wantsAi === wantsHuman) return null;
+  return wantsAi ? 'AI' : 'HUMAN';
 }
 
 export function extractNavigationDestination(phrase) {

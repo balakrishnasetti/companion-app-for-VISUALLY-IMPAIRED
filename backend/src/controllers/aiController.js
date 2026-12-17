@@ -10,11 +10,18 @@ const { SUPPORTED_LANGUAGES } = require('../constants/languages');
 const imageValidation = [
   body('image').isString().isLength({ max: Number(process.env.UPLOAD_MAX_MB || 8) * 1400000 }),
   body('language').optional().isIn(SUPPORTED_LANGUAGES),
+  body('question').optional().isString().trim().isLength({ max: 500 }),
   validate,
 ];
 
+function sceneTask(question) {
+  const prompt = typeof question === 'string' ? question.trim() : '';
+  if (!prompt) return 'Describe objects, layout, people, and visible hazards in the image.';
+  return `Describe what is ahead for an accessibility guide. Answer the user's spoken question ${JSON.stringify(prompt)} using only visible evidence. Use one short sentence and state uncertainty; never claim that a route is safe.`;
+}
+
 const scene = asyncHandler(async (req, res) => {
-  const result = await describeImage(req.body.image, 'Describe objects, layout, people, and visible hazards in the image.', req.body.language || req.preference.language);
+  const result = await describeImage(req.body.image, sceneTask(req.body.question), req.body.language || req.preference.language);
   res.json({ success: true, data: result });
 });
 
@@ -40,4 +47,4 @@ const voiceCommand = asyncHandler(async (req, res) => {
   res.json({ success: true, data: result });
 });
 
-module.exports = { imageValidation, scene, obstacles, currency, documentReader, voiceCommand };
+module.exports = { imageValidation, sceneTask, scene, obstacles, currency, documentReader, voiceCommand };

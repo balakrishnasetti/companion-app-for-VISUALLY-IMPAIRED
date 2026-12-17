@@ -21,7 +21,7 @@ The workspace's `npm run dev` is for local development. On deployment, serve the
 - Set `CLIENT_URL` to exact trusted origins; do not use `*` with credentials.
 - Terminate TLS at a trusted proxy; enforce HTTPS/HSTS at the edge and preserve Socket.IO upgrade headers.
 - Configure a supported AI provider and review whether its request retention policies meet your requirements before transmitting user images.
-- For TURN, configure coturn `use-auth-secret` and put the shared secret only in `TURN_SHARED_SECRET`. The API derives one-hour credentials for authenticated users. Never expose the shared secret as a frontend variable.
+- For TURN, configure coturn `use-auth-secret` and put the shared secret only in `TURN_SHARED_SECRET`. Set `TURN_URLS` to one or more comma-separated `turn:`/`turns:` URLs appropriate for your network; the API derives one-hour credentials for authenticated users. Never expose the shared secret as a frontend variable.
 - Test password-reset email and Twilio SMS delivery in a provider test environment. BALA reports provider delivery status and does not promise emergency response.
 - Create the first admin out of band after registration. Do not add public admin registration.
 - Review backup, retention/deletion, abuse-reporting, consent and moderation procedures.

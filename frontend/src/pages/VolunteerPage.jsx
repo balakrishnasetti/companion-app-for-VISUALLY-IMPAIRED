@@ -4,14 +4,14 @@ import { ArrowRight, Check, Clock3, Languages, Mic, RefreshCw, Send, Star, Users
 import FeatureHeader from '../components/FeatureHeader.jsx';
 import StatusPill from '../components/StatusPill.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
-import { useLanguage } from '../context/LanguageContext.jsx';
+import { useVoiceAssistant } from '../context/VoiceAssistantContext.jsx';
 import { useSocket } from '../hooks/useSocket.js';
 import { isVolunteerConnectionRequest } from '../services/voiceCommands.js';
 import api, { apiMessage } from '../services/api.js';
 
 export default function VolunteerPage() {
   const { user } = useAuth();
-  const { locale } = useLanguage();
+  const voice = useVoiceAssistant();
   const socket = useSocket();
   const navigate = useNavigate();
   const location = useLocation();
@@ -67,7 +67,14 @@ export default function VolunteerPage() {
     };
   }, [loadData, socket, navigate]);
 
-  const requestHelp = async () => {
+  const requestHelp = useCallback(async () => {
+    if (requests.some((item) => item.status === 'WAITING')) {
+      humanFallbackStartedRef.current = true;
+      const alreadyWaiting = 'Your request is already waiting with a human volunteer. I will connect you when someone accepts.';
+      setMessage(alreadyWaiting);
+      voice.speak(alreadyWaiting);
+      return;
+    }
     humanFallbackStartedRef.current = true;
     setBusy(true);
     setError('');
@@ -80,25 +87,25 @@ export default function VolunteerPage() {
       });
       const confirmation = response.data.data.request.status === 'ACCEPTED'
         ? 'A volunteer accepted your request. Opening the private call now.'
-        : 'BALA can guide you with its accessibility tools, but it cannot join a live call as a volunteer. Your request is now in the verified human-volunteer queue. I will connect you automatically when someone accepts.';
+        : 'Your request is now in the verified human-volunteer queue. I will connect you automatically when someone accepts.';
       setMessage(confirmation);
-      if (window.speechSynthesis) {
-        const utterance = new SpeechSynthesisUtterance(confirmation);
-        utterance.lang = locale;
-        utterance.rate = user?.accessibility?.speechRate || 1;
-        window.speechSynthesis.speak(utterance);
-      }
+      voice.speak(confirmation);
       await loadData();
     } catch (problem) {
       humanFallbackStartedRef.current = false;
-      setError(apiMessage(problem));
+      const message = apiMessage(problem);
+      setError(message);
+      voice.speak(message);
     } finally {
       setBusy(false);
     }
-  };
+  }, [loadData, requests, user?.language, voice.speak]);
 
   useEffect(() => {
-    if (location.state?.voiceIntent !== 'VOLUNTEER_REQUEST' || loadingDirectory || handledVoiceLocationRef.current === location.key) return;
+    if (location.state?.voiceIntent !== 'VOLUNTEER_REQUEST'
+      || location.state?.voiceAction === 'REQUEST_HUMAN_VOLUNTEER'
+      || loadingDirectory
+      || handledVoiceLocationRef.current === location.key) return;
     handledVoiceLocationRef.current = location.key;
     const phrase = location.state.voicePhrase || '';
     const explicitlyRequested = isVolunteerConnectionRequest(phrase);
@@ -116,13 +123,17 @@ export default function VolunteerPage() {
     const summary = names.length
       ? `${names.length} verified volunteer${names.length === 1 ? '' : 's'} available: ${names.slice(0, 5).join(', ')}.`
       : 'No verified volunteers are available right now. You can still request help using the button.';
-    if (window.speechSynthesis) {
-      const utterance = new SpeechSynthesisUtterance(summary);
-      utterance.lang = locale;
-      utterance.rate = user?.accessibility?.speechRate || 1;
-      window.speechSynthesis.speak(utterance);
-    }
-  }, [loadingDirectory, location.key, location.state, locale, requests, user, volunteers]);
+    voice.speak(summary);
+  }, [loadingDirectory, location.key, location.state, requests, user, volunteers, voice.speak]);
+
+  useEffect(() => {
+    if (location.state?.voiceAction !== 'REQUEST_HUMAN_VOLUNTEER'
+      || loadingDirectory
+      || handledVoiceLocationRef.current === location.key) return;
+    handledVoiceLocationRef.current = location.key;
+    navigate(location.pathname, { replace: true, state: null });
+    void requestHelp();
+  }, [loadingDirectory, location.key, location.pathname, location.state?.voiceAction, navigate, requestHelp]);
 
   const sendToHuman = useCallback(async (reason) => {
     if (humanFallbackStartedRef.current) return;
@@ -173,13 +184,7 @@ export default function VolunteerPage() {
       }
       setAiReply(response.data.data.reply);
       setAiStatus('The AI volunteer responded. If you still need a person, connect to a human volunteer below.');
-      if (window.speechSynthesis) {
-        const utterance = new SpeechSynthesisUtterance(response.data.data.reply);
-        utterance.lang = locale;
-        utterance.rate = user?.accessibility?.speechRate || 1;
-        window.speechSynthesis.cancel();
-        window.speechSynthesis.speak(utterance);
-      }
+      voice.speak(response.data.data.reply);
     } catch (problem) {
       if (humanFallbackStartedRef.current) return;
       if (controller.signal.aborted) return;
@@ -250,10 +255,14 @@ export default function VolunteerPage() {
         </div>
       ) : (
         <>
+          <section className="tool-card live-guide-entry">
+            <div><h2>AI live guide</h2><p>Keep the rear camera on while BALA describes what is ahead. It can be wrong and does not replace a cane, guide dog, or person.</p></div>
+            <Link to="/app/live-guide" className="button button-lime"><Video size={16} />Open AI live guide</Link>
+          </section>
           <section className="tool-card ai-volunteer-card">
             <span className="side-card-icon"><UsersRound size={20} /></span>
-            <h2>Start with the AI volunteer</h2>
-            <p className="muted-copy">BALA’s AI helper can offer guidance first. It is not a human and cannot join a video call. If it cannot respond within 60 seconds, your request will be sent to verified human volunteers automatically.</p>
+            <h2>Ask the text AI helper</h2>
+            <p className="muted-copy">Send a text question to BALA’s AI helper. It is not a human and cannot join a video call. For live camera guidance, open the AI live guide above.</p>
             <form className="ai-volunteer-form" onSubmit={askAiVolunteer}>
               <label htmlFor="ai-volunteer-request">What do you need help with?</label>
               <textarea id="ai-volunteer-request" rows={3} maxLength={1000} value={aiPrompt} onChange={(event) => setAiPrompt(event.target.value)} placeholder="Describe what you need help with…" required disabled={aiBusy || !!waitingRequest} />
@@ -264,7 +273,7 @@ export default function VolunteerPage() {
               </div>
             </form>
             {aiStatus && <p className="success-note" role="status" aria-live="polite">{aiStatus}</p>}
-            {aiReply && <article className="ai-volunteer-reply" aria-live="polite"><strong>AI volunteer reply</strong><p>{aiReply}</p><button type="button" className="text-button" onClick={() => { if (window.speechSynthesis) { const utterance = new SpeechSynthesisUtterance(aiReply); utterance.lang = locale; window.speechSynthesis.speak(utterance); } }}>Read the reply aloud</button></article>}
+            {aiReply && <article className="ai-volunteer-reply" aria-live="polite"><strong>AI helper reply</strong><p>{aiReply}</p><button type="button" className="text-button" onClick={() => voice.speak(aiReply)}>Read the reply aloud</button></article>}
           </section>
           <div className="volunteer-hero-card"><div className="volunteer-orb"><UsersRound size={31} /></div><div><span className="eyebrow">LIVE, ONE-TO-ONE ASSISTANCE</span><h2>Need a person?</h2><p>A verified human volunteer can join you in a private browser video call. Your camera turns on only when you join the call.</p></div><button type="button" className="button button-outline" onClick={() => void sendToHuman('You asked to connect with a person.')} disabled={busy || !!waitingRequest}>{busy ? 'Requesting…' : waitingRequest ? 'Request in queue' : <><Video size={16} />Request human volunteer</>}</button></div>
           {waitingRequest && <button type="button" className="text-button cancel-request" onClick={cancelHumanRequest}>Cancel waiting request</button>}

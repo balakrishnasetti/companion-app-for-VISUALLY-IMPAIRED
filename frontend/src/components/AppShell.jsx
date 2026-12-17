@@ -39,7 +39,7 @@ export default function AppShell() {
   const socket = useSocket();
   const voiceHistoryRef = useRef({ currentPath: location.pathname, paths: [] });
   const handleVoiceIntent = useCallback(
-    (path, intent, phrase) => navigate(path, { state: { voiceIntent: intent, voicePhrase: phrase } }),
+    (path, intent, phrase, voiceAction) => navigate(path, { state: { voiceIntent: intent, voicePhrase: phrase, voiceAction } }),
     [navigate],
   );
   const handleVoiceBack = useCallback(() => {
@@ -48,6 +48,10 @@ export default function AppShell() {
     navigate(previousPath);
   }, [navigate]);
   const voice = useBalaVoice(handleVoiceIntent, handleVoiceBack);
+  useEffect(() => {
+    voice.startAfterLogin();
+    return () => voice.stop();
+  }, [user?.id, voice.startAfterLogin, voice.stop]);
   const [menuOpen, setMenuOpen] = useState(false);
   const [network, setNetwork] = useState(navigator.onLine ? 'ONLINE' : 'OFFLINE');
   const [notice, setNotice] = useState('');
@@ -129,11 +133,12 @@ export default function AppShell() {
     const onVolunteerAccepted = ({ callId } = {}) => {
       if (typeof callId !== 'string') return;
       setNotice('A verified volunteer accepted your request. Opening the private call.');
+      voice.speak('A verified volunteer accepted your request. Opening the private call now.');
       navigate(`/app/calls/${callId}`);
     };
     socket.on('volunteer:accepted', onVolunteerAccepted);
     return () => socket.off('volunteer:accepted', onVolunteerAccepted);
-  }, [navigate, socket, user?.role]);
+  }, [navigate, socket, user?.role, voice.speak]);
 
   const handleSignOut = async () => {
     voice.stop();
@@ -218,9 +223,9 @@ export default function AppShell() {
           <div className={`voice-assistant-status ${voice.state === 'LISTENING_FOR_BALA' ? 'voice-assistant-listening' : `voice-assistant-${voice.state.toLowerCase()}`}`} role="status" aria-live="polite">
             <AudioLines size={17} aria-hidden="true" />
             <span>{voice.state === 'LISTENING_FOR_BALA'
-              ? 'Listening on this device. Speak naturally; I will transcribe after you pause, or press the microphone to finish sooner.'
+              ? 'Listening automatically while you are signed in. Your browser may process speech through its speech service; press the microphone to stop.'
               : voice.state === 'PROCESSING'
-                ? voice.message || 'Transcribing your command on this device…'
+                ? voice.message || 'Processing your voice command…'
                 : voice.message || (voice.state === 'SPEAKING' ? 'BALA is speaking.' : 'BALA voice assistant is ready.')}</span>
             {voice.transcript && <span className="voice-assistant-transcript">Heard: “{voice.transcript}”</span>}
                 <div className="voice-assistant-actions">

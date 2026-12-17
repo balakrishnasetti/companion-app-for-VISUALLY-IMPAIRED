@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useLanguage } from '../context/LanguageContext.jsx';
 import { transcribeOfflineAudio } from '../services/offlineSpeech.js';
 import audioCaptureProcessorUrl from '../workers/audioCaptureProcessor.js?url&no-inline';
 import { validateVoiceTranscript } from '../services/voiceTranscript.js';
 import { normalizeVoiceCommand } from '../services/voiceCommands.js';
+import { getWhisperLanguage } from '../services/voiceLanguage.js';
 
 const SAMPLE_RATE = 16_000;
 const MAX_RECORDING_MS = 15_000;
@@ -27,6 +29,7 @@ function resampleTo16k(samples, sampleRate) {
 }
 
 export function useOfflineSpeech() {
+  const { language } = useLanguage();
   const captureRef = useRef(null);
   const streamRef = useRef(null);
   const timerRef = useRef(null);
@@ -94,7 +97,7 @@ export function useOfflineSpeech() {
       setMessage('Preparing your audio on this device…');
       const audio = resampleTo16k(samples, capture.sampleRate);
       const transcriptionId = ++transcriptionIdRef.current;
-      void transcribeOfflineAudio(audio, (status) => {
+      void transcribeOfflineAudio(audio, getWhisperLanguage(language), (status) => {
         if (transcriptionId === transcriptionIdRef.current) setMessage(status);
       }).then((text) => {
         if (transcriptionId !== transcriptionIdRef.current) return;
@@ -117,7 +120,7 @@ export function useOfflineSpeech() {
         setState('ERROR');
       });
     })();
-  }, []);
+  }, [language]);
 
   useEffect(() => {
     if (state !== 'RECORDING') {

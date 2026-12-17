@@ -9,6 +9,7 @@ import ProtectedRoute from './components/ProtectedRoute.jsx';
 const Home = lazy(() => import('./pages/Home.jsx'));
 const Dashboard = lazy(() => import('./pages/Dashboard.jsx'));
 const CameraTask = lazy(() => import('./pages/CameraTask.jsx'));
+const LiveGuidePage = lazy(() => import('./pages/LiveGuidePage.jsx'));
 const HazardMap = lazy(() => import('./pages/HazardMap.jsx'));
 const HazardReport = lazy(() => import('./pages/HazardReport.jsx'));
 const VolunteerPage = lazy(() => import('./pages/VolunteerPage.jsx'));
@@ -54,6 +55,7 @@ export default function App() {
             <Route path="/app/obstacles" element={<CameraTask type="obstacles" />} />
             <Route path="/app/document" element={<CameraTask type="document" />} />
             <Route path="/app/currency" element={<CameraTask type="currency" />} />
+            <Route path="/app/live-guide" element={<LiveGuidePage />} />
             <Route path="/app/volunteers" element={<VolunteerPage />} />
             <Route path="/app/calls/:id" element={<CallRoom />} />
             <Route path="/app/map" element={<HazardMap />} />
