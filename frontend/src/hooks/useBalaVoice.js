@@ -6,6 +6,10 @@ import api from '../services/api.js';
 import { findVoiceIntent, getVolunteerConnectionChoice, isVolunteerConnectionRequest, normalizeVoiceCommand, VOICE_INTENT_PATHS } from '../services/voiceCommands.js';
 import { activateConfirmedVoiceControl, executeVoiceUiCommand, parseVoiceUiCommand } from '../services/voiceUiCommands.js';
 import { getModelIntentDecision, predictVoiceIntent } from '../services/intentModel.js';
+import { decideWakeAction, detectScriptLocale, stripWakeWord } from '../services/wakeWord.js';
+import {
+  GREETING_WITH_WAKE_WORD, LISTENING_STOPPED, NOT_UNDERSTOOD, VOICE_HELP, WAKE_ACKNOWLEDGEMENT, getOpeningMessage,
+} from '../services/voiceMessages.js';
 
 const INTENT_LABELS = {
   SCENE_DESCRIPTION: 'the scene description tool',
@@ -29,8 +33,15 @@ const INTENT_LABELS = {
   KNOWLEDGE_LOOKUP: 'the offline knowledge library',
   ADMIN_DASHBOARD: 'the administrator workspace',
 };
-const VOICE_HELP_MESSAGE = 'You can ask me to open a BALA page, open the camera, take a photo, ask BALA, describe your surroundings, read a document, connect to a volunteer, or get directions. Say “connect volunteer” and choose “AI volunteer” or “human volunteer”. Say “go back”, “read this screen”, “scroll down”, “stop”, or “sign out”. During a call, say “mute”, “accept call”, or “end call”. I ask you to confirm before sending, saving, calling, deleting, accepting, or ending a call. Say “cancel that” to cancel a pending action.';
-const WAKE_WORD = /\b(?:bala|mala|baila|baala|balah|bye)\b|బాలా|బాల|बाला/i;
+const VOICE_HELP_MESSAGE = 'First say “Hey BALA” or “Activate BALA”, then you can ask me to open a BALA page, open the camera, take a photo, ask BALA, describe your surroundings, read a document, connect to a volunteer, or get directions. Say “connect volunteer” and choose “AI volunteer” or “human volunteer”. Say “go back”, “read this screen”, “scroll down”, “stop”, or “sign out”. During a call, say “mute”, “accept call”, or “end call”. I ask you to confirm before sending, saving, calling, deleting, accepting, or ending a call. Say “cancel that” to cancel a pending action.';
+// BALA only acts on speech that starts with “Activate BALA” / “Hey BALA” (any language). After
+// a bare wake phrase it waits this long for the command; a command given in the same sentence
+// runs immediately. Confirmation questions it asks (“say confirm”) are answered without it.
+const WAKE_WINDOW_MS = 15_000;
+// While a page is in a continuous conversation (for example the AI live guide) every answer
+// keeps the conversation open this long, so people are not asked to say the wake phrase again.
+const CONVERSATION_WINDOW_MS = 30_000;
+const helpFor = (language) => VOICE_HELP[language] || VOICE_HELP_MESSAGE;
 const VOLUNTEER_CHOICE_PROMPTS = {
   en: 'Would you like an AI volunteer or a human volunteer? Say “AI volunteer” or “human volunteer”.',
   te: 'మీకు AI లైవ్ గైడ్ కావాలా లేదా మానవ వాలంటీర్ కావాలా? “AI గైడ్” లేదా “మానవ వాలంటీర్” అని చెప్పండి.',
@@ -73,7 +84,23 @@ export function useBalaVoice(onIntent, onBack) {
   const commandGenerationRef = useRef(0);
   const lastHandledTranscriptRef = useRef('');
   const lastSpokenRef = useRef('');
+  const awakeUntilRef = useRef(0);
   const [wakeDetected, setWakeDetected] = useState(false);
+  const [awake, setAwake] = useState(false);
+  const awakeTimerRef = useRef(null);
+
+  const openAwakeWindow = useCallback((milliseconds) => {
+    awakeUntilRef.current = Date.now() + milliseconds;
+    setAwake(true);
+    window.clearTimeout(awakeTimerRef.current);
+    awakeTimerRef.current = window.setTimeout(() => setAwake(false), milliseconds);
+  }, []);
+
+  const closeAwakeWindow = useCallback(() => {
+    awakeUntilRef.current = 0;
+    window.clearTimeout(awakeTimerRef.current);
+    setAwake(false);
+  }, []);
 
   const speak = useCallback((text, onEnd) => {
     lastSpokenRef.current = text;
@@ -86,7 +113,7 @@ export function useBalaVoice(onIntent, onBack) {
     speakingRef.current = true;
     setSpeaking(true);
     const utterance = new SpeechSynthesisUtterance(text.replace(/\bBALA\b/gi, 'Bah-lah'));
-    utterance.lang = locale;
+    utterance.lang = detectScriptLocale(text, locale);
     let finished = false;
     const finish = () => {
       if (finished) return;
@@ -125,8 +152,11 @@ export function useBalaVoice(onIntent, onBack) {
   const runCommand = useCallback(async (phrase) => {
     const commandGeneration = ++commandGenerationRef.current;
     const normalizedPhrase = normalizeVoiceCommand(phrase);
-    if (commandHandlerRef.current?.(normalizedPhrase)) return;
-    const cleaned = normalizedPhrase.replace(WAKE_WORD, '').trim();
+    if (commandHandlerRef.current?.(normalizedPhrase)) {
+      openAwakeWindow(CONVERSATION_WINDOW_MS);
+      return;
+    }
+    const cleaned = stripWakeWord(normalizedPhrase);
     const uiCommand = parseVoiceUiCommand(normalizedPhrase);
     if (pendingModelIntentRef.current && !['CONFIRM', 'CANCEL'].includes(uiCommand?.action)) {
       pendingModelIntentRef.current = null;
@@ -177,7 +207,7 @@ export function useBalaVoice(onIntent, onBack) {
       pendingActionRef.current = null;
       continuousVoiceRef.current?.stop();
       speechRef.current?.unlisten();
-      setMessage('Listening is stopped.');
+      setMessage(LISTENING_STOPPED[language] || LISTENING_STOPPED.en);
       return;
     }
     if (uiCommand?.action === 'ACTIVATE_CONTROL' && ['camera', 'capture photo'].includes(uiCommand.target)) {
@@ -297,7 +327,7 @@ export function useBalaVoice(onIntent, onBack) {
       continuousVoiceRef.current?.stop();
       speechRef.current?.unlisten();
       speech.stop();
-      setMessage('Listening is stopped.');
+      setMessage(LISTENING_STOPPED[language] || LISTENING_STOPPED.en);
       return;
     }
     if (!cleaned) {
@@ -305,8 +335,8 @@ export function useBalaVoice(onIntent, onBack) {
       return;
     }
     if (findVoiceIntent(normalizedPhrase) === 'HELP') {
-      setMessage(VOICE_HELP_MESSAGE);
-      speak(VOICE_HELP_MESSAGE);
+      setMessage(helpFor(language));
+      speak(helpFor(language));
       return;
     }
 
@@ -320,7 +350,8 @@ export function useBalaVoice(onIntent, onBack) {
           if (commandGeneration !== commandGenerationRef.current) return;
           const decision = getModelIntentDecision(prediction);
           if (decision === 'REPEAT') {
-            const repeat = `I am not confident about “${normalizedPhrase}”. Please repeat your request with different words.`;
+            const repeat = NOT_UNDERSTOOD[language]
+              || `I am not confident about “${normalizedPhrase}”. Please repeat your request with different words.`;
             setMessage(repeat);
             speak(repeat);
             return;
@@ -354,7 +385,7 @@ export function useBalaVoice(onIntent, onBack) {
         continuousVoiceRef.current?.stop();
         speechRef.current?.unlisten();
         speech.stop();
-        setMessage('Listening is stopped.');
+        setMessage(LISTENING_STOPPED[language] || LISTENING_STOPPED.en);
         return;
       }
       if (intent === 'HELP') {
@@ -387,7 +418,8 @@ export function useBalaVoice(onIntent, onBack) {
         const modelNotice = modelLoadError
           ? 'The local intent model was unavailable, so I used server classification. '
           : '';
-        const confirmation = `${modelNotice}I heard: “${normalizedPhrase}”. Opening ${label}.${instruction ? ` ${instruction}` : ''}`;
+        const confirmation = getOpeningMessage(language, intent, normalizedPhrase)
+          || `${modelNotice}I heard: “${normalizedPhrase}”. Opening ${label}.${instruction ? ` ${instruction}` : ''}`;
         setMessage(confirmation);
         const openRoute = () => {
           if (commandGeneration !== commandGenerationRef.current) return;
@@ -400,7 +432,8 @@ export function useBalaVoice(onIntent, onBack) {
         const modelMessage = modelLoadError
           ? `The local intent model could not be loaded: ${modelLoadError.message} `
           : '';
-        const help = `${modelMessage}I heard: “${normalizedPhrase}”, but could not confidently match it to a BALA feature or visible control. Please repeat it with different words, or say “help” for examples.`;
+        const help = NOT_UNDERSTOOD[language]
+          || `${modelMessage}I heard: “${normalizedPhrase}”, but could not confidently match it to a BALA feature or visible control. Please repeat it with different words, or say “help” for examples.`;
         setMessage(help);
         speak(help);
       }
@@ -427,12 +460,38 @@ export function useBalaVoice(onIntent, onBack) {
         speak(message);
       }
     }
-  }, [language, locale, onBack, onIntent, routeVolunteerChoice, speak, speech.stop]);
+  }, [language, locale, onBack, onIntent, openAwakeWindow, routeVolunteerChoice, speak, speech.stop]);
 
-  const handleContinuousTranscript = useCallback((transcript) => {
-    setWakeDetected(WAKE_WORD.test(transcript));
-    return runCommand(transcript);
-  }, [runCommand]);
+  // Every recognizer result (browser speech or on-device Whisper) comes through here first.
+  // Nothing runs unless the person said “Activate BALA” / “Hey BALA” (or is answering a question
+  // BALA just asked, or pressed the microphone button themselves).
+  const handleHeard = useCallback((transcript) => {
+    const now = Date.now();
+    const answeringBala = Boolean(
+      (pendingActionRef.current && pendingActionRef.current.expiresAt > now)
+      || (pendingModelIntentRef.current && pendingModelIntentRef.current.expiresAt > now)
+      || pendingVolunteerChoiceRef.current > now,
+    );
+    const action = decideWakeAction({ transcript, now, awakeUntil: awakeUntilRef.current, answeringBala });
+    setWakeDetected(action.wake);
+    if (action.type === 'IGNORE') return undefined; // ordinary speech nearby: do nothing
+
+    if (action.type === 'WAKE_ONLY') {
+      pendingActionRef.current = null;
+      pendingModelIntentRef.current = null;
+      pendingVolunteerChoiceRef.current = 0;
+      closeAwakeWindow();
+      const acknowledgement = WAKE_ACKNOWLEDGEMENT[language] || WAKE_ACKNOWLEDGEMENT.en;
+      setMessage(acknowledgement);
+      speak(acknowledgement, () => openAwakeWindow(WAKE_WINDOW_MS));
+      return undefined;
+    }
+
+    if (action.wake || action.usedWindow) closeAwakeWindow(); // one command per wake-up
+    return runCommand(action.command);
+  }, [closeAwakeWindow, language, openAwakeWindow, runCommand, speak]);
+
+  const handleContinuousTranscript = handleHeard;
 
   const handleContinuousError = useCallback((error) => {
     setMessage(error);
@@ -465,13 +524,14 @@ export function useBalaVoice(onIntent, onBack) {
     pendingActionRef.current = null;
     pendingModelIntentRef.current = null;
     pendingVolunteerChoiceRef.current = 0;
+    closeAwakeWindow();
     window.speechSynthesis?.cancel();
     speakingRef.current = false;
     setSpeaking(false);
     continuousVoice.stop();
     speech.unlisten();
     speech.stop();
-  }, [continuousVoice.stop, speech.stop, speech.unlisten]);
+  }, [closeAwakeWindow, continuousVoice.stop, speech.stop, speech.unlisten]);
 
   const cancel = useCallback(() => {
     commandGenerationRef.current += 1;
@@ -493,23 +553,17 @@ export function useBalaVoice(onIntent, onBack) {
     }
     if (speech.transcript === lastHandledTranscriptRef.current) return;
     lastHandledTranscriptRef.current = speech.transcript;
-    setWakeDetected(WAKE_WORD.test(speech.transcript));
-    void runCommand(speech.transcript);
-  }, [continuousVoice.supported, runCommand, speech.transcript]);
+    void handleHeard(speech.transcript);
+  }, [continuousVoice.supported, handleHeard, speech.transcript]);
 
   useEffect(() => () => {
     window.speechSynthesis?.cancel();
+    window.clearTimeout(awakeTimerRef.current);
   }, []);
 
   const startAfterLogin = useCallback(() => {
     const generation = ++greetingGenerationRef.current;
-    const greetings = {
-      en: 'Hello! I am BALA, ready to help. Say “help” to hear what I can do.',
-      te: 'నమస్కారం! నేను BALA. మీకు సహాయం చేయడానికి సిద్ధంగా ఉన్నాను. సహాయం కోసం “help” అని చెప్పండి.',
-      hi: 'नमस्ते! मैं BALA हूँ और आपकी मदद के लिए तैयार हूँ। मदद के लिए “help” कहें।',
-      es: '¡Hola! Soy BALA y estoy aquí para ayudarte. Di “help” para conocer mis funciones.',
-    };
-    const greeting = greetings[language] || greetings.en;
+    const greeting = GREETING_WITH_WAKE_WORD[language] || GREETING_WITH_WAKE_WORD.en;
     setMessage(greeting);
     speak(greeting, () => {
       if (generation !== greetingGenerationRef.current) return;
@@ -531,12 +585,13 @@ export function useBalaVoice(onIntent, onBack) {
     setSpeaking(false);
     setWakeDetected(false);
     setMessage('');
+    openAwakeWindow(WAKE_WINDOW_MS); // pressing the microphone is an explicit activation
     if (continuousVoice.supported) {
       continuousVoice.start();
     } else {
       speech.listen();
     }
-  }, [continuousVoice.start, continuousVoice.supported, speech.listen]);
+  }, [continuousVoice.start, continuousVoice.supported, openAwakeWindow, speech.listen]);
 
   const state = continuousVoice.supported
     ? speaking || speakingRef.current || continuousVoice.state === 'PAUSED'
@@ -567,6 +622,7 @@ export function useBalaVoice(onIntent, onBack) {
     continuous: continuousVoice.supported,
     supported: continuousVoice.supported || Boolean(navigator.mediaDevices?.getUserMedia && window.AudioWorkletNode && (window.AudioContext || window.webkitAudioContext)),
     wakeDetected,
+    awake,
     canRepeat: Boolean(lastSpokenRef.current),
     setCommandHandler,
     start,

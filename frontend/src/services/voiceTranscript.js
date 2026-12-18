@@ -1,5 +1,8 @@
 const MAX_TRANSCRIPT_CHARACTERS = 240;
-const ALLOWED_TRANSCRIPT_CHARACTERS = /[^\p{Script=Latin}\p{Script=Devanagari}\p{Script=Telugu}\p{N}\s.,!?¿¡'"’“”‘’…:;()\-]/u;
+// \p{M} keeps combining marks (Telugu vowel signs, Devanagari nukta/matras); U+0964/0965 are the
+// Hindi danda "।" that Whisper and Chrome put at the end of Hindi sentences; U+200C/200D are the
+// joiners Indic recognizers insert. Rejecting any of these made valid Hindi/Telugu commands vanish.
+const ALLOWED_TRANSCRIPT_CHARACTERS = /[^\p{Script=Latin}\p{Script=Devanagari}\p{Script=Telugu}\p{M}\p{N}\s.,!?¿¡'"’“”‘’…:;()\-\u0964\u0965\u200c\u200d]/u;
 
 function hasRepeatedPhrase(phrase) {
   const compact = phrase.replace(/[^\p{L}\p{N}]/gu, '').toLocaleLowerCase();

@@ -39,9 +39,19 @@ function retryDelaySeconds(response) {
 }
 
 function candidateModels(isGemini) {
-  const primary = process.env.AI_MODEL || (isGemini ? 'gemini-2.5-flash' : 'gpt-4o-mini');
-  const fallback = process.env.AI_FALLBACK_MODEL || (isGemini ? 'gemini-2.5-flash' : 'gpt-4o-mini');
+  const primary = isGemini
+    ? process.env.VISION_MODEL || process.env.AI_MODEL || 'gemini-3.8-flash'
+    : process.env.AI_MODEL || 'gpt-4o-mini';
+  const fallback = isGemini
+    ? process.env.VISION_FALLBACK_MODEL || process.env.AI_FALLBACK_MODEL || primary
+    : process.env.AI_FALLBACK_MODEL || 'gpt-4o-mini';
   return [...new Set([primary, fallback])];
+}
+
+function safeProviderMessage(message) {
+  let value = typeof message === 'string' ? message.replace(/\s+/g, ' ').trim() : '';
+  if (process.env.AI_API_KEY) value = value.split(process.env.AI_API_KEY).join('[redacted]');
+  return value.slice(0, 400);
 }
 
 async function describeImage(imageData, task, language = 'en') {
@@ -58,34 +68,51 @@ async function describeImage(imageData, task, language = 'en') {
   const timeout = setTimeout(() => controller.abort(), 25000);
   try {
     const baseUrl = (process.env.AI_BASE_URL || 'https://api.openai.com/v1').replace(/\/$/, '');
-    const isGemini = new URL(baseUrl).hostname === 'generativelanguage.googleapis.com';
+    const isGemini = Boolean(process.env.VISION_MODEL)
+      || new URL(baseUrl).hostname === 'generativelanguage.googleapis.com';
+    const [, mimeType, base64Data] = imageData.match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/);
     const imageUrl = { url: imageData };
     if (!isGemini) imageUrl.detail = 'high';
     const models = candidateModels(isGemini);
-    const request = (model) => fetch(`${baseUrl}/chat/completions`, {
+    const prompt = `${task} Answer concisely for a visually impaired person, in language code "${language}" (${LANGUAGE_NAMES[language] || 'English'}). State uncertainty; never claim a scene or safety prediction is certain, and never invent financial amounts.`;
+    const request = (model) => fetch(isGemini
+      ? `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`
+      : `${baseUrl}/chat/completions`, {
       method: 'POST',
       headers: {
-        Authorization: `Bearer ${process.env.AI_API_KEY}`,
+        ...(isGemini
+          ? { 'x-goog-api-key': process.env.AI_API_KEY }
+          : { Authorization: `Bearer ${process.env.AI_API_KEY}` }),
         'Content-Type': 'application/json',
       },
       signal: controller.signal,
-      body: JSON.stringify({
-        model,
-        temperature: 0.2,
-        // Gemini 2.5+ models count hidden "thinking" tokens against this limit; 250 could
-        // leave an empty answer, which the app reported as "returned no description".
-        max_tokens: isGemini ? 1200 : 400,
-        messages: [{
-          role: 'user',
-          content: [
-            { type: 'text', text: `${task} Answer concisely for a visually impaired person, in language code "${language}" (${LANGUAGE_NAMES[language] || 'English'}). State uncertainty; never claim a scene or safety prediction is certain, and never invent financial amounts.` },
-            { type: 'image_url', image_url: imageUrl },
-          ],
-        }],
-      }),
+      body: JSON.stringify(isGemini
+        ? {
+          contents: [{
+            parts: [
+              { text: prompt },
+              { inline_data: { mime_type: mimeType, data: base64Data } },
+            ],
+          }],
+          generationConfig: { temperature: 0.2, maxOutputTokens: 1200 },
+        }
+        : {
+          model,
+          temperature: 0.2,
+          max_tokens: 400,
+          messages: [{
+            role: 'user',
+            content: [
+              { type: 'text', text: prompt },
+              { type: 'image_url', image_url: imageUrl },
+            ],
+          }],
+        }),
     });
     let response;
+    let usedModel = models[0];
     for (const model of models) {
+      usedModel = model;
       response = await request(model);
       // A wrong/retired model name (404) or an overloaded model (500/503) can be fixed by another model.
       if (![404, 500, 503].includes(response.status)) break;
@@ -93,7 +120,12 @@ async function describeImage(imageData, task, language = 'en') {
     }
     const result = await response.json().catch(() => ({}));
     if (!response.ok) {
-      console.error(`AI image provider returned HTTP ${response.status}${result.error?.code ? ` (${result.error.code})` : ''}.`);
+      const providerMessage = safeProviderMessage(result.error?.message);
+      if (isGemini) {
+        console.error(`Gemini vision API error HTTP ${response.status}${result.error?.code ? ` (${result.error.code})` : ''} for model "${usedModel}": ${providerMessage || 'No provider message returned.'}`);
+      } else {
+        console.error(`AI image provider returned HTTP ${response.status}${result.error?.code ? ` (${result.error.code})` : ''} for model "${usedModel}".`);
+      }
       if (response.status === 401) throw new ApiError(503, 'The configured vision provider rejected the API key. Check that AI_API_KEY in backend/.env is current, has no surrounding quotes or spaces, and then restart the backend.');
       if (response.status === 403) throw new ApiError(503, 'This API key or project does not have permission to use the configured image model. Check provider project access and model availability.');
       const providerError = `${result.error?.code || ''} ${result.error?.message || ''}`;
@@ -108,16 +140,29 @@ async function describeImage(imageData, task, language = 'en') {
         providerCooldownUntil = Date.now() + retryAfterSeconds * 1000;
         throw rateLimitError(retryAfterSeconds);
       }
-      if (response.status === 404) throw new ApiError(503, 'The configured vision model was not found. Check AI_MODEL in backend/.env and confirm that the model supports image input.');
-      if (response.status === 400) throw new ApiError(502, 'The configured vision provider rejected the image request. Check the model settings and try a different, clear JPEG photo.');
+      if (response.status === 404) throw new ApiError(503, `The configured vision model was not found. Check ${isGemini ? 'VISION_MODEL' : 'AI_MODEL'} in backend/.env and confirm that the model supports image input.`);
+      if (response.status === 400) {
+        const detail = isGemini && providerMessage ? ` Gemini reported: ${providerMessage}` : ' Check the model settings and try a different, clear photo.';
+        throw new ApiError(502, `${isGemini ? 'Gemini' : 'The configured vision provider'} rejected the image request.${detail}`);
+      }
       throw new ApiError(502, 'The AI service could not process this image. Please try again.');
     }
-    const text = result.choices?.[0]?.message?.content?.trim();
-    if (!text) throw new ApiError(502, 'The AI service returned no description. Please try again.');
+    const text = isGemini
+      ? result.candidates?.[0]?.content?.parts?.map((part) => part.text || '').join(' ').trim()
+      : result.choices?.[0]?.message?.content?.trim();
+    if (!text) {
+      if (isGemini && result.promptFeedback?.blockReason) {
+        throw new ApiError(422, 'Gemini could not describe this image because it was blocked by the provider safety filter. Try another image.');
+      }
+      throw new ApiError(502, `${isGemini ? 'Gemini' : 'The AI service'} returned no description. Please try again.`);
+    }
     return { text, uncertain: true };
   } catch (error) {
     if (error instanceof ApiError) throw error;
     if (error.name === 'AbortError') throw new ApiError(504, 'Image analysis took too long. Please retry with a smaller image.');
+    if (process.env.AI_API_KEY && error?.message) {
+      console.error(`Vision provider request failed: ${safeProviderMessage(error.message)}`);
+    }
     throw new ApiError(502, 'The AI service is temporarily unavailable. Please try again.');
   } finally {
     clearTimeout(timeout);

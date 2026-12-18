@@ -1,3 +1,6 @@
+import { WAKE_WORD_PREFIX, normalizeSpeechText } from './wakeWord.js';
+import { extractIndicDestination, findIndicIntent } from './indicCommands.js';
+
 const COMMAND_WORDS = [
   'volunteer', 'volunteers', 'document', 'documents', 'obstacle', 'obstacles',
   'surroundings', 'describe', 'description', 'currency', 'invoice', 'receipt',
@@ -40,7 +43,6 @@ const COMMAND_WORD_ALIASES = {
   walanteal: 'volunteer',
   libary: 'library',
 };
-const WAKE_WORD_PREFIX = /^(?:hey\s+)?(?:bala|mala|baila|baala|balah|bye|బాలా|బాల|बाला)[\s,.:;-]*/i;
 function editDistance(left, right) {
   const previous = Array.from({ length: right.length + 1 }, (_, index) => index);
   for (let row = 1; row <= left.length; row += 1) {
@@ -89,7 +91,7 @@ function correctCommandWords(phrase) {
 }
 
 export function normalizeVoiceCommand(phrase) {
-  const normalized = phrase
+  const normalized = normalizeSpeechText(phrase)
     .replace(/^(\s*(?:hey\s+)?)(?:mala|baila|baala|balah|waala|walla|bye)\b/i, '$1BALA')
     .replace(/^\s*(?:hey\s+)?(?:బాలా|బాల|बाला)[\s,.:;-]*/i, 'BALA ')
     .replace(/^((?:hey\s+)?BALA[\s,.:;-]+)(?:(?:please|can you|could you|would you|will you)\s+)+/i, '$1')
@@ -148,6 +150,9 @@ export const VOICE_INTENTS = Object.freeze([
 
 export function findVoiceIntent(phrase) {
   const command = phrase.replace(WAKE_WORD_PREFIX, '').trim();
+  // Telugu / Hindi: keyword stems that survive different recognizer spellings and verb endings.
+  const indicIntent = findIndicIntent(command);
+  if (indicIntent) return indicIntent;
   const pageCommand = command.match(/^(?:please\s+)?(?:open|go to|show|launch|take me to)\s+(?:the\s+|my\s+)?(.+?)[.!?]*$/i);
   const pageName = pageCommand?.[1]?.trim().toLowerCase();
   const pageIntents = [
@@ -261,8 +266,9 @@ export function extractNavigationDestination(phrase) {
     || command.match(/\b(?:navigate(?:\s+me)?|take\s+me|guide\s+me|lead\s+me|directions?|route)\s+(?:to|toward|towards)\s+(.+)$/i)
     || command.match(/\b(?:get|show|give\s+me)\s+directions?\s+to\s+(.+)$/i)
     || command.match(/\b(?:go|walk|drive)\s+to\s+(.+)$/i);
-  return match?.[1]
-    ?.replace(/[.!?,;:]+$/, '')
+  if (!match) return extractIndicDestination(command);
+  return match[1]
+    .replace(/[.!?,;:]+$/, '')
     .replace(/^(?:the|a|an)\s+/i, '')
     .replace(/\s+(?:please|for me)$/i, '')
     .replace(/[.!?,;:]+$/, '')

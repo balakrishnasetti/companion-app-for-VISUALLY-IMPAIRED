@@ -33,7 +33,7 @@ const route = asyncHandler(async (req, res) => {
       sessionId: session.id,
       destination: session.destination,
       alerts: nearby.map((hazard) => `Hazard reported nearby: ${hazard.category.toLowerCase().replaceAll('_', ' ')}. ${hazard.description}`),
-      notice: 'BALA does not plan routes or provide collision avoidance. Google Maps can provide directions, but accessibility and safety are not guaranteed.',
+      notice: 'BALA does not plan or verify routes or provide collision avoidance. OpenStreetMap or Google Maps directions may be inaccurate; accessibility and safety are not guaranteed.',
     },
   });
 });

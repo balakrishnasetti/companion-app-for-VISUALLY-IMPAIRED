@@ -1,9 +1,35 @@
-const WAKE_WORD_PREFIX = /^(?:hey\s+)?(?:bala|mala|baila|baala|balah|bye|బాలా|బాల|बाला)[\s,.:;-]*/i;
+import { normalizeSpeechText, stripWakeWord } from './wakeWord.js';
 
 const normalize = (value) => value.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
 
+// Telugu / Hindi equivalents of the short UI commands (camera, photo, back, repeat, read screen…).
+// They are matched by keyword stems, not by whole sentences, because recognizers vary the verb
+// endings ("తీయి" / "తీయండి" / "తీసుకో", "खोलो" / "खोलें" / "खोलिए").
+const hasAny = (text, words) => words.some((word) => text.includes(normalizeSpeechText(word)));
+function parseIndicUiCommand(command) {
+  if (!/[\p{Script=Telugu}\p{Script=Devanagari}]/u.test(command)) return null;
+  const text = command.replace(/[.!?,;:]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (/^(?:అవును|నిర్ధారించు|నిర్ధారించండి|సరే|हां|ठीक है|पुष्टि करें|पुष्टि करो|कन्फर्म)$/u.test(text)) return { action: 'CONFIRM' };
+  if (/^(?:వద్దు|రద్దు చేయి|రద్దు చేయండి|క్యాన్సెల్|रद्द करें|रद्द करो|रहने दो|नहीं|कैंसल)$/u.test(text)) return { action: 'CANCEL' };
+  if (hasAny(text, ['ఫోటో తీ', 'ఫొటో తీ', 'ఫోటో తీసు', 'చిత్రం తీ', 'फोटो ले', 'फोटो खींच', 'फ़ोटो ले', 'फ़ोटो खींच', 'तस्वीर ले', 'तस्वीर खींच', 'तस्वीर लो'])) {
+    return { action: 'ACTIVATE_CONTROL', target: 'capture photo' };
+  }
+  if (hasAny(text, ['కెమెరా', 'कैमरा', 'कैमेरा']) && hasAny(text, ['తెరువు', 'తెరవండి', 'తెరవ', 'ఓపెన్', 'ఆన్', 'చేయి', 'చేయండి', 'खोल', 'चालू', 'ओपन', 'शुरू'])) {
+    return { action: 'ACTIVATE_CONTROL', target: 'camera' };
+  }
+  if (hasAny(text, ['వెనక్కి', 'వెనుకకు', 'తిరిగి వెళ్ళు', 'తిరిగి వెళ్లు', 'पीछे जा', 'वापस जा', 'पिछले पेज', 'पिछला पेज'])) return { action: 'GO_BACK' };
+  if (hasAny(text, ['మళ్ళీ చెప్పు', 'మళ్లీ చెప్పు', 'మళ్ళీ చెప్పండి', 'మళ్లీ చెప్పండి', 'మరొకసారి చెప్పు', 'दोबारा बोल', 'फिर से बोल', 'फिर से कह', 'दोहराओ', 'दोहराएं'])) return { action: 'REPEAT_RESPONSE' };
+  if (hasAny(text, ['స్క్రీన్ చదువు', 'స్క్రీన్ చదవండి', 'తెర చదువు', 'స్క్రీన్‌ను చదువు', 'स्क्रीन पढ', 'पेज पढ', 'पृष्ठ पढ'])) return { action: 'READ_SCREEN' };
+  if (hasAny(text, ['కిందికి స్క్రోల్', 'క్రిందికి స్క్రోల్', 'नीचे स्क्रॉल'])) return { action: 'SCROLL', direction: 'down' };
+  if (hasAny(text, ['పైకి స్క్రోల్', 'ऊपर स्क्रॉल'])) return { action: 'SCROLL', direction: 'up' };
+  if (/^(?:మాట్లాడటం ఆపు|మాట్లాడడం ఆపు|बोलना बंद करो|बोलना बंद करें|चुप हो जाओ|चुप रहो)$/u.test(text)) return { action: 'STOP_SPEAKING' };
+  return null;
+}
+
 export function parseVoiceUiCommand(phrase) {
-  const command = phrase.replace(WAKE_WORD_PREFIX, '').trim();
+  const command = stripWakeWord(phrase);
+  const indicAction = parseIndicUiCommand(command);
+  if (indicAction) return indicAction;
   if (/^(?:confirm|yes|do it|go ahead|confirmar|sí|de acuerdo|निश्चित करें|पुष्टि करें|हाँ|అవును|నిర్ధారించు)[.! ]*$/i.test(command)) return { action: 'CONFIRM' };
   if (/^(?:cancel that|cancel action|never mind|nevermind|cancelar|anular|रद्द करें|रद्द करो|रहने दो|రద్దు చేయి|వద్దు)[.! ]*$/i.test(command)) return { action: 'CANCEL' };
   if (/^(?:where am i|what is my location|share (?:my )?(?:current )?location|use (?:my )?(?:current )?location|update (?:my )?(?:current )?location)[.!?]*$/i.test(command)) {

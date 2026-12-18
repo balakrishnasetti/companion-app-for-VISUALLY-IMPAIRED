@@ -67,15 +67,22 @@ test('vision tries the fallback model when the primary model name is not found',
   const previousFetch = global.fetch;
   const modelsTried = [];
   global.fetch = async (url, options) => {
-    const { model, max_tokens: maxTokens } = JSON.parse(options.body);
-    modelsTried.push({ model, maxTokens });
+    const model = new URL(url).pathname.match(/\/models\/([^:]+):generateContent$/)?.[1];
+    const { generationConfig } = JSON.parse(options.body);
+    modelsTried.push({ model, maxTokens: generationConfig.maxOutputTokens });
     if (model === 'does-not-exist') return { ok: false, status: 404, headers: new Headers(), json: async () => ({ error: { code: 404 } }) };
-    return { ok: true, status: 200, headers: new Headers(), json: async () => ({ choices: [{ message: { content: 'A chair ahead on the left.' } }] }) };
+    return {
+      ok: true,
+      status: 200,
+      headers: new Headers(),
+      json: async () => ({ candidates: [{ content: { parts: [{ text: 'A chair ahead on the left.' }] } }] }),
+    };
   };
   resetProviderCooldown();
   try {
     await withEnv({
       AI_API_KEY: 'k', AI_BASE_URL: 'https://generativelanguage.googleapis.com/v1beta/openai/', AI_MODEL: 'does-not-exist', AI_FALLBACK_MODEL: 'gemini-2.5-flash',
+      VISION_MODEL: undefined,
     }, async () => {
       const result = await describeImage('data:image/jpeg;base64,dGVzdA==', OBSTACLE_TASK, 'en');
       assert.equal(result.text, 'A chair ahead on the left.');

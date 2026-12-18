@@ -640,6 +640,14 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .ai-volunteer-reply > p { color: #475b4b; font-size: 12px; line-height: 1.75; white-space: pre-wrap; }
 .ai-volunteer-reply .text-button { min-height: 38px; }
 .google-maps-link { margin-top: 12px; }
+.spoken-navigation-button { justify-self: start; margin-top: 12px; }
+.guidance-status { margin: 10px 0; padding: 10px 12px; border: 1px solid #dfe8d8; border-radius: 8px; color: #435b42; background: #f5f9f1; font-size: 11px; line-height: 1.55; }
+.destination-match { display: grid; gap: 9px; margin-top: 13px; padding: 12px; border: 1px solid #dfe8d8; border-radius: 9px; background: #f8faf6; }
+.destination-match > label { color: #425447; font-size: 11px; font-weight: 700; }
+.destination-match > p { margin: 0; }
+.destination-match select { min-height: 44px; padding: 9px 11px; border: 1px solid #d6ddd3; border-radius: 7px; color: #34483a; background: #fff; font-size: 12px; }
+.map-attribution { margin: 14px 0 0; color: #7d897f; font-size: 10px; line-height: 1.5; }
+.map-attribution a { text-decoration: underline; text-underline-offset: 2px; }
 .knowledge-search { margin-bottom: 28px; }
 .knowledge-result { margin-top: 18px; padding: 15px; border: 1px solid #dbe6d6; border-radius: 10px; background: #f7faf4; }
 .knowledge-result .result-heading { justify-content: flex-start; flex-wrap: wrap; }

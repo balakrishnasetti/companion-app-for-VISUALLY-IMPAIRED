@@ -25,7 +25,7 @@ export function getCurrentLocation(options = {}) {
       callback(value);
     };
 
-    const onPosition = ({ coords }) => {
+    const onPosition = ({ coords, timestamp }) => {
       const latitude = Number(coords.latitude);
       const longitude = Number(coords.longitude);
       if (!Number.isFinite(latitude) || latitude < -90 || latitude > 90
@@ -37,6 +37,7 @@ export function getCurrentLocation(options = {}) {
         latitude,
         longitude,
         accuracy: Number.isFinite(coords.accuracy) ? Number(coords.accuracy) : 0,
+        timestamp: Number.isFinite(timestamp) ? timestamp : Date.now(),
       });
     };
 

@@ -129,6 +129,7 @@ test('Gemini receives its documented base64 image payload without the undocument
     key: process.env.AI_API_KEY,
     baseUrl: process.env.AI_BASE_URL,
     model: process.env.AI_MODEL,
+    visionModel: process.env.VISION_MODEL,
     fetch: global.fetch,
   };
   let requestUrl;
@@ -136,23 +137,25 @@ test('Gemini receives its documented base64 image payload without the undocument
   process.env.AI_API_KEY = 'test-only-placeholder';
   process.env.AI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/openai/';
   process.env.AI_MODEL = 'gemini-3.8-flash';
+  process.env.VISION_MODEL = 'gemini-2.5-flash';
   global.fetch = async (url, options) => {
     requestUrl = url;
     requestBody = JSON.parse(options.body);
     return {
       ok: true,
-      json: async () => ({ choices: [{ message: { content: 'A test image description.' } }] }),
+      json: async () => ({
+        candidates: [{ content: { parts: [{ text: 'A test image description.' }] } }],
+      }),
     };
   };
   try {
     const response = await describeImage('data:image/jpeg;base64,dGVzdA==', 'Describe the image.', 'te');
     assert.equal(response.text, 'A test image description.');
-    assert.equal(requestUrl, 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions');
-    assert.equal(requestBody.model, 'gemini-3.8-flash');
-    assert.deepEqual(requestBody.messages[0].content[1], {
-      type: 'image_url',
-      image_url: { url: 'data:image/jpeg;base64,dGVzdA==' },
+    assert.equal(requestUrl, 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent');
+    assert.deepEqual(requestBody.contents[0].parts[1], {
+      inline_data: { mime_type: 'image/jpeg', data: 'dGVzdA==' },
     });
+    assert.equal(requestBody.contents[0].parts[0].text.includes('Describe the image.'), true);
   } finally {
     if (previous.key === undefined) delete process.env.AI_API_KEY;
     else process.env.AI_API_KEY = previous.key;
@@ -160,7 +163,51 @@ test('Gemini receives its documented base64 image payload without the undocument
     else process.env.AI_BASE_URL = previous.baseUrl;
     if (previous.model === undefined) delete process.env.AI_MODEL;
     else process.env.AI_MODEL = previous.model;
+    if (previous.visionModel === undefined) delete process.env.VISION_MODEL;
+    else process.env.VISION_MODEL = previous.visionModel;
     global.fetch = previous.fetch;
+  }
+});
+
+test('Gemini image errors are logged with provider details and without the API key', async () => {
+  const previous = {
+    key: process.env.AI_API_KEY,
+    baseUrl: process.env.AI_BASE_URL,
+    visionModel: process.env.VISION_MODEL,
+    fetch: global.fetch,
+    log: console.error,
+  };
+  const messages = [];
+  process.env.AI_API_KEY = 'test-only-secret';
+  process.env.AI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/openai/';
+  process.env.VISION_MODEL = 'gemini-test';
+  global.fetch = async (_url, options) => {
+    assert.equal(options.headers['x-goog-api-key'], 'test-only-secret');
+    return {
+      ok: false,
+      status: 400,
+      headers: new Headers(),
+      json: async () => ({ error: { code: 400, message: 'Invalid image after test-only-secret validation.' } }),
+    };
+  };
+  console.error = (message) => messages.push(String(message));
+  try {
+    await assert.rejects(
+      describeImage('data:image/jpeg;base64,dGVzdA==', 'Describe the image.'),
+      (error) => error.statusCode === 502 && /Invalid image/.test(error.message),
+    );
+    assert.ok(messages.some((message) => /Invalid image/.test(message)));
+    assert.ok(messages.some((message) => /gemini-test/.test(message)));
+    assert.ok(messages.every((message) => !message.includes('test-only-secret')));
+  } finally {
+    if (previous.key === undefined) delete process.env.AI_API_KEY;
+    else process.env.AI_API_KEY = previous.key;
+    if (previous.baseUrl === undefined) delete process.env.AI_BASE_URL;
+    else process.env.AI_BASE_URL = previous.baseUrl;
+    if (previous.visionModel === undefined) delete process.env.VISION_MODEL;
+    else process.env.VISION_MODEL = previous.visionModel;
+    global.fetch = previous.fetch;
+    console.error = previous.log;
   }
 });
 
@@ -169,11 +216,13 @@ test('OpenAI-compatible providers retain high image detail and errors stay provi
     key: process.env.AI_API_KEY,
     baseUrl: process.env.AI_BASE_URL,
     model: process.env.AI_MODEL,
+    visionModel: process.env.VISION_MODEL,
     fetch: global.fetch,
   };
   process.env.AI_API_KEY = 'test-only-placeholder';
   process.env.AI_BASE_URL = 'https://api.openai.com/v1';
   process.env.AI_MODEL = 'test-model';
+  delete process.env.VISION_MODEL;
   global.fetch = async (_url, options) => {
     const body = JSON.parse(options.body);
     assert.equal(body.messages[0].content[1].image_url.detail, 'high');
@@ -198,6 +247,8 @@ test('OpenAI-compatible providers retain high image detail and errors stay provi
     else process.env.AI_BASE_URL = previous.baseUrl;
     if (previous.model === undefined) delete process.env.AI_MODEL;
     else process.env.AI_MODEL = previous.model;
+    if (previous.visionModel === undefined) delete process.env.VISION_MODEL;
+    else process.env.VISION_MODEL = previous.visionModel;
     global.fetch = previous.fetch;
   }
 });
