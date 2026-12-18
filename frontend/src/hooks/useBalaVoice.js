@@ -58,11 +58,13 @@ const VOLUNTEER_CHOICE_RESPONSES = {
 
 export function useBalaVoice(onIntent, onBack) {
   const { language, locale } = useLanguage();
-  const speech = useOfflineSpeech();
   const [message, setMessage] = useState('');
   const [speaking, setSpeaking] = useState(false);
+  // Whisper runs as a hands-free loop (re-arms after every command) and pauses while BALA talks.
+  const speech = useOfflineSpeech({ paused: speaking });
   const speakingRef = useRef(false);
   const continuousVoiceRef = useRef(null);
+  const speechRef = useRef(null);
   const greetingGenerationRef = useRef(0);
   const pendingActionRef = useRef(null);
   const pendingModelIntentRef = useRef(null);
@@ -174,6 +176,7 @@ export function useBalaVoice(onIntent, onBack) {
     if (uiCommand?.action === 'STOP_LISTENING') {
       pendingActionRef.current = null;
       continuousVoiceRef.current?.stop();
+      speechRef.current?.unlisten();
       setMessage('Listening is stopped.');
       return;
     }
@@ -292,6 +295,7 @@ export function useBalaVoice(onIntent, onBack) {
       speakingRef.current = false;
       setSpeaking(false);
       continuousVoiceRef.current?.stop();
+      speechRef.current?.unlisten();
       speech.stop();
       setMessage('Listening is stopped.');
       return;
@@ -348,6 +352,7 @@ export function useBalaVoice(onIntent, onBack) {
         speakingRef.current = false;
         setSpeaking(false);
         continuousVoiceRef.current?.stop();
+        speechRef.current?.unlisten();
         speech.stop();
         setMessage('Listening is stopped.');
         return;
@@ -361,10 +366,10 @@ export function useBalaVoice(onIntent, onBack) {
       if (path) {
         const label = INTENT_LABELS[intent];
         const instructions = {
-          SCENE_DESCRIPTION: 'Take or choose a photo to describe the scene.',
-          OBSTACLE_DETECTION: 'Take or choose a photo to check for visible obstacles. Do not rely on this as a safety system.',
+          SCENE_DESCRIPTION: 'Opening the camera. I will take a photo and tell you what I can see.',
+          OBSTACLE_DETECTION: 'Opening the camera. I will take a photo and tell you what obstacles I can see. Do not rely on this as a safety system.',
           DOCUMENT_READER: 'Take a photo or choose a document image, and I will read the text aloud.',
-          BILL_READER: 'Take or choose a clear photo. Please verify important amounts.',
+          BILL_READER: 'Opening the camera. Hold the note or bill steady; I will take a photo and read it. Please verify important amounts.',
           AI_LIVE_GUIDE: 'The AI can be wrong and cannot replace a cane, guide dog, or person. The live guide will explain its camera use before starting.',
           VOLUNTEER_REQUEST: isVolunteerConnectionRequest(normalizedPhrase)
             ? 'Choose the AI live guide or a human volunteer when I ask.'
@@ -386,7 +391,8 @@ export function useBalaVoice(onIntent, onBack) {
         setMessage(confirmation);
         const openRoute = () => {
           if (commandGeneration !== commandGenerationRef.current) return;
-          onIntent(path, intent, normalizedPhrase);
+          const autoCamera = ['SCENE_DESCRIPTION', 'OBSTACLE_DETECTION', 'BILL_READER'].includes(intent);
+          onIntent(path, intent, normalizedPhrase, autoCamera ? 'CAPTURE_AND_ANALYZE' : undefined);
         };
         speak(confirmation);
         openRoute();
@@ -440,6 +446,18 @@ export function useBalaVoice(onIntent, onBack) {
     onError: handleContinuousError,
   });
   continuousVoiceRef.current = continuousVoice;
+  speechRef.current = speech;
+
+  // Chrome's SpeechRecognition needs Google's servers and often fails with "network"
+  // (offline, firewall, Brave, some regions). Switch to on-device Whisper by itself.
+  const switchedToWhisperRef = useRef(false);
+  useEffect(() => {
+    if (!continuousVoice.offlineFallback || switchedToWhisperRef.current) return;
+    switchedToWhisperRef.current = true;
+    setMessage('Browser speech recognition is unavailable here, so I switched to on-device Whisper. The first run downloads the model once.');
+    speech.preload().catch(() => {});
+    speech.listen();
+  }, [continuousVoice.offlineFallback, speech.listen, speech.preload]);
 
   const stop = useCallback(() => {
     commandGenerationRef.current += 1;
@@ -451,8 +469,9 @@ export function useBalaVoice(onIntent, onBack) {
     speakingRef.current = false;
     setSpeaking(false);
     continuousVoice.stop();
+    speech.unlisten();
     speech.stop();
-  }, [continuousVoice.stop, speech.stop]);
+  }, [continuousVoice.stop, speech.stop, speech.unlisten]);
 
   const cancel = useCallback(() => {
     commandGenerationRef.current += 1;
@@ -498,7 +517,9 @@ export function useBalaVoice(onIntent, onBack) {
       if (currentContinuousVoice.supported) {
         currentContinuousVoice.start();
       } else {
-        setMessage('Automatic browser speech recognition is unavailable. Press Activate BALA to use on-device Whisper.');
+        setMessage('Starting on-device speech recognition. The first time, the Whisper model downloads once; please wait.');
+        speechRef.current?.preload().catch(() => {});
+        speechRef.current?.listen();
       }
     });
   }, [language, speak]);
@@ -513,9 +534,9 @@ export function useBalaVoice(onIntent, onBack) {
     if (continuousVoice.supported) {
       continuousVoice.start();
     } else {
-      void speech.start();
+      speech.listen();
     }
-  }, [continuousVoice.start, continuousVoice.supported, speech.start]);
+  }, [continuousVoice.start, continuousVoice.supported, speech.listen]);
 
   const state = continuousVoice.supported
     ? speaking || speakingRef.current || continuousVoice.state === 'PAUSED'
@@ -527,7 +548,7 @@ export function useBalaVoice(onIntent, onBack) {
           : continuousVoice.state === 'ERROR'
             ? 'ERROR'
             : 'IDLE'
-    : speech.state === 'RECORDING'
+    : speech.state === 'RECORDING' || (speech.listening && speech.state === 'IDLE' && !speaking)
       ? 'LISTENING_FOR_BALA'
       : speech.state === 'REQUESTING' || speech.state === 'TRANSCRIBING'
         ? 'PROCESSING'

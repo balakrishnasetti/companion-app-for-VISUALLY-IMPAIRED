@@ -27,6 +27,7 @@ const create = asyncHandler(async (req, res) => {
     description: req.body.description,
     location: { type: 'Point', coordinates: [Number(req.body.longitude), Number(req.body.latitude)] },
     image: req.body.image,
+    imagePath: req.file?.path,
   });
   req.app.get('io')?.emit('hazard:created', { id: hazard.id, status: hazard.status });
   res.status(201).json({ success: true, data: { hazard: publicHazard(hazard) } });

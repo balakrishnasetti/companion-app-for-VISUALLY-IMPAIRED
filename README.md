@@ -70,6 +70,9 @@ See [`backend/.env.example`](./backend/.env.example) and [`frontend/.env.example
 | `CLIENT_URL` | Exact allowed frontend origins; comma-separated for multiple origins |
 | `AI_API_KEY` | Private server-side vision API key |
 | `AI_BASE_URL`, `AI_MODEL` | OpenAI-compatible API base and vision model (Gemini defaults in `backend/.env.example`) |
+| `UPLOAD_MAX_MB` | Maximum streamed media upload size in MB (250 by default; multipart uploads use temporary backend disk space) |
+| `AI_IMAGE_MAX_MB` | Separate maximum AI image-analysis payload size in MB (8 by default) |
+| `CLOUDINARY_UPLOAD_MAX_MB` | Cloudinary upload limit in MB (300 by default; actual plan/account limits may be lower) |
 | `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | Backend-only Cloudinary credentials for saved photos, document scans and hazard-report photos; never use `VITE_*` variables for these secrets |
 | `RESEND_API_KEY`, `MAIL_FROM` | Optional one-time password-reset email delivery |
 | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER` | Optional SOS SMS delivery to the user's trusted contacts |
@@ -79,7 +82,7 @@ See [`backend/.env.example`](./backend/.env.example) and [`frontend/.env.example
 
 The default map uses OpenStreetMap tiles and its attribution. Respect the selected provider's usage policy before a public deployment. Do not use a long-lived TURN username/password: the backend derives expiring credentials from the coturn shared secret.
 
-Cloudinary stores explicitly saved image files, not user accounts, passwords, GPS coordinates, reports or other structured records. Those remain in MongoDB. Saved images use authenticated Cloudinary delivery with signed view links; anyone who obtains a signed link may view the image until it is deleted. Delete the saved record to remove its image. Live-guide frames are not retained. Configure Cloudinary credentials in the backend environment before enabling save-photo, document-image or hazard-photo uploads.
+Cloudinary stores explicitly saved image files, not user accounts, passwords, GPS coordinates, reports or other structured records. Those remain in MongoDB. Saved images use authenticated Cloudinary delivery with signed view links; anyone who obtains a signed link may view the image until it is deleted. Delete the saved record to remove its image. Live-guide frames are not retained. Photo, document and online hazard uploads stream to Cloudinary in chunks; confirm the Cloudinary plan and backend temporary disk capacity can support uploads up to the configured limits. Offline hazard-photo attachments remain limited to 5 MB. Configure Cloudinary credentials in the backend environment before enabling these uploads.
 
 ## Create the first administrator
 
@@ -115,7 +118,7 @@ The Node test suite covers voice intent mapping, Spanish/Telugu/Hindi commands, 
 
 - BALA does not monitor for a wake word outside the signed-in app. While signed in, supported browsers start speech recognition automatically and pause while BALA speaks. Browser recognition may send audio to the browser's speech service. If that service is unavailable or the browser does not support it, press **Activate BALA** to use on-device Whisper instead.
 - Voice commands include “hello assistant,” “go to the home page,” “take me to my dashboard,” “open settings,” “go back,” “read this page for me,” “read the next section,” “repeat that,” “stop speaking,” “scroll down,” “focus field destination,” “type the library into destination,” “open camera,” and “take a photo.” The assistant shows listening, processing, speaking and error states, and provides visible stop, cancel and repeat controls. Say “confirm” to proceed with actions that send, save, call, report, or delete; say “cancel that” to cancel a pending action. Password fields cannot be dictated. Camera use requires browser permission, while file pickers and some native dialogs still require a direct tap or browser confirmation.
-- On-device speech recognition performance depends on the device, available memory, and browser audio support. Voice controls have visible, keyboard-accessible alternatives.
+- On-device speech recognition performance depends on the device, available memory, and browser audio support. After browser speech recognition reports a network failure, BALA automatically starts its on-device Whisper fallback; microphone permission and the initial model download may be required. Voice controls have visible, keyboard-accessible alternatives.
 - Spanish support is being rolled out in phases. Core dashboard/navigation labels, speech, OCR, AI prompts and saved preferences support Spanish now; remaining fixed interface copy and feature instructions still fall back to English while further Spanish localization is completed.
 - OCR needs a network connection the first time a language's recognition data is downloaded. OCR runs in the browser; source scans are not stored unless the user explicitly saves the document image and extracted text.
 - On-device Whisper downloads its multilingual model the first time you use the fallback. The model is cached by your browser; audio transcription then runs on your device and the audio is not sent to BALA or a speech-recognition service. You need an internet connection for the initial model download and enough device memory to run it. Whisper recording is push-to-talk, with a 15-second limit per recording.

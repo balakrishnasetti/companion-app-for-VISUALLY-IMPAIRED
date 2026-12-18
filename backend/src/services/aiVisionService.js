@@ -38,6 +38,12 @@ function retryDelaySeconds(response) {
   return undefined;
 }
 
+function candidateModels(isGemini) {
+  const primary = process.env.AI_MODEL || (isGemini ? 'gemini-2.5-flash' : 'gpt-4o-mini');
+  const fallback = process.env.AI_FALLBACK_MODEL || (isGemini ? 'gemini-2.5-flash' : 'gpt-4o-mini');
+  return [...new Set([primary, fallback])];
+}
+
 async function describeImage(imageData, task, language = 'en') {
   if (!process.env.AI_API_KEY) {
     throw new ApiError(503, 'Your photo is selected and previewed, but it has not been analyzed: this server has no AI_API_KEY configured. Add your provider key to backend/.env, restart the backend, then choose Ask BALA again. Never put the key in the frontend or share it in chat.');
@@ -52,9 +58,11 @@ async function describeImage(imageData, task, language = 'en') {
   const timeout = setTimeout(() => controller.abort(), 25000);
   try {
     const baseUrl = (process.env.AI_BASE_URL || 'https://api.openai.com/v1').replace(/\/$/, '');
+    const isGemini = new URL(baseUrl).hostname === 'generativelanguage.googleapis.com';
     const imageUrl = { url: imageData };
-    if (new URL(baseUrl).hostname !== 'generativelanguage.googleapis.com') imageUrl.detail = 'high';
-    const response = await fetch(`${baseUrl}/chat/completions`, {
+    if (!isGemini) imageUrl.detail = 'high';
+    const models = candidateModels(isGemini);
+    const request = (model) => fetch(`${baseUrl}/chat/completions`, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${process.env.AI_API_KEY}`,
@@ -62,9 +70,11 @@ async function describeImage(imageData, task, language = 'en') {
       },
       signal: controller.signal,
       body: JSON.stringify({
-        model: process.env.AI_MODEL || 'gpt-4o-mini',
+        model,
         temperature: 0.2,
-        max_tokens: 250,
+        // Gemini 2.5+ models count hidden "thinking" tokens against this limit; 250 could
+        // leave an empty answer, which the app reported as "returned no description".
+        max_tokens: isGemini ? 1200 : 400,
         messages: [{
           role: 'user',
           content: [
@@ -74,6 +84,13 @@ async function describeImage(imageData, task, language = 'en') {
         }],
       }),
     });
+    let response;
+    for (const model of models) {
+      response = await request(model);
+      // A wrong/retired model name (404) or an overloaded model (500/503) can be fixed by another model.
+      if (![404, 500, 503].includes(response.status)) break;
+      console.error(`AI model "${model}" returned HTTP ${response.status}; trying the next configured model.`);
+    }
     const result = await response.json().catch(() => ({}));
     if (!response.ok) {
       console.error(`AI image provider returned HTTP ${response.status}${result.error?.code ? ` (${result.error.code})` : ''}.`);
@@ -110,5 +127,6 @@ async function describeImage(imageData, task, language = 'en') {
 module.exports = {
   describeImage,
   retryDelaySeconds,
+  candidateModels,
   resetProviderCooldown: () => { providerCooldownUntil = 0; },
 };

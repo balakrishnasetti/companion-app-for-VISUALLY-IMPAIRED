@@ -3,20 +3,22 @@ const MediaAsset = require('../models/MediaAsset');
 const ApiError = require('../utils/ApiError');
 const asyncHandler = require('../utils/asyncHandler');
 const validate = require('../utils/validateRequest');
-const { uploadImage, signedImageUrl, deleteImage, validateImage } = require('../services/cloudinaryStorage');
+const { uploadImageFile, signedImageUrl, deleteImage } = require('../services/cloudinaryStorage');
+
+const requireImageFile = (req, res, next) => {
+  if (!req.file) return next(new ApiError(400, 'Please choose a JPEG, PNG, or WebP photo.'));
+  return next();
+};
 
 const createValidation = [
+  requireImageFile,
   body('name').optional().trim().isLength({ min: 1, max: 120 }),
   body('purpose').isIn(['SCENE', 'OBSTACLES', 'CURRENCY']),
-  body('image').custom((value) => {
-    validateImage(value);
-    return true;
-  }).hide(),
   validate,
 ];
 
 const create = asyncHandler(async (req, res) => {
-  const uploaded = await uploadImage(req.body.image, `bala/user-media/${req.user.id}`);
+  const uploaded = await uploadImageFile(req.file.path, `bala/user-media/${req.user.id}`);
   try {
     const media = await MediaAsset.create({
       user: req.user.id,

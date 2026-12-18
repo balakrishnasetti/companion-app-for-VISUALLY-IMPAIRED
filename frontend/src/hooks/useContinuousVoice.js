@@ -9,7 +9,7 @@ export function getContinuousVoiceFailure(error) {
   if (error === 'network') {
     return {
       fallbackToOffline: true,
-      message: 'Browser speech recognition could not connect. Press Activate BALA to use on-device Whisper.',
+      message: 'Browser speech recognition could not connect. Switching to on-device Whisper automatically.',
     };
   }
   if (error === 'not-allowed' || error === 'service-not-allowed') {
@@ -236,5 +236,5 @@ export function useContinuousVoice({ language, paused = false, onTranscript, onE
     }
   }, []);
 
-  return { supported: supported && !offlineFallback, state, message, transcript, locale, start, stop, pause };
+  return { supported: supported && !offlineFallback, offlineFallback, state, message, transcript, locale, start, stop, pause };
 }

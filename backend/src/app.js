@@ -5,7 +5,7 @@ const cors = require('cors');
 const helmet = require('helmet');
 const cookieParser = require('cookie-parser');
 const rateLimit = require('express-rate-limit');
-const allowedOrigins = require('./config/clientOrigins');
+const { originCheck } = require('./config/clientOrigins');
 const ApiError = require('./utils/ApiError');
 const errorHandler = require('./middleware/errorHandler');
 
@@ -13,7 +13,7 @@ const app = express();
 
 app.disable('x-powered-by');
 app.use(helmet());
-app.use(cors({ origin: allowedOrigins, credentials: true }));
+app.use(cors({ origin: originCheck, credentials: true }));
 app.use(express.json({ limit: `${Math.max(8, Number(process.env.UPLOAD_MAX_MB || 8) + 2)}mb` }));
 app.use(cookieParser());
 app.use(rateLimit({ windowMs: 60 * 1000, limit: 180, standardHeaders: 'draft-7', legacyHeaders: false }));

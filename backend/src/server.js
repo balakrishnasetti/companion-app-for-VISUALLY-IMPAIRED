@@ -4,7 +4,7 @@ const http = require('node:http');
 const { Server } = require('socket.io');
 const app = require('./app');
 const connectDatabase = require('./config/db');
-const allowedOrigins = require('./config/clientOrigins');
+const { originCheck } = require('./config/clientOrigins');
 const configureSockets = require('./sockets');
 
 async function start() {
@@ -14,7 +14,7 @@ async function start() {
   const connection = await connectDatabase();
   const server = http.createServer(app);
   const io = new Server(server, {
-    cors: { origin: allowedOrigins, credentials: true },
+    cors: { origin: originCheck, credentials: true },
     maxHttpBufferSize: 1e6,
   });
   app.set('io', io);

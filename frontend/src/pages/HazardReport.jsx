@@ -8,13 +8,30 @@ import { useVoiceAssistant } from '../context/VoiceAssistantContext.jsx';
 import { getCurrentLocation, getGeolocationErrorMessage } from '../utils/geolocation.js';
 
 const categories = ['POTHOLE', 'CONSTRUCTION', 'BLOCKED_SIDEWALK', 'OBSTACLE', 'BROKEN_SIGNAL', 'UNSAFE_CROSSING', 'OTHER'];
+const MAX_SOURCE_IMAGE_BYTES = 250 * 1024 * 1024;
+const MAX_OFFLINE_IMAGE_BYTES = 5 * 1024 * 1024;
+
+function fileToDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result !== 'string') {
+        reject(new Error('This photo could not be read. Please choose another one.'));
+        return;
+      }
+      resolve(reader.result);
+    };
+    reader.onerror = () => reject(new Error('This photo could not be read. Please choose another one.'));
+    reader.readAsDataURL(file);
+  });
+}
 
 export default function HazardReport() {
   const { user } = useAuth();
   const voice = useVoiceAssistant();
   const [category, setCategory] = useState('POTHOLE');
   const [description, setDescription] = useState('');
-  const [image, setImage] = useState('');
+  const [imageFile, setImageFile] = useState(null);
   const [imageName, setImageName] = useState('');
   const [location, setLocation] = useState(null);
   const [locating, setLocating] = useState(false);
@@ -45,37 +62,22 @@ export default function HazardReport() {
     if (!file) return;
     if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
       setError('Choose a JPEG, PNG, or WebP photo.');
-      setImage('');
+      setImageFile(null);
       setImageName('');
       event.target.value = '';
       return;
     }
-    if (file.size > 5 * 1024 * 1024) {
-      setError('Hazard photos must be 5 MB or smaller.');
-      setImage('');
+    if (file.size > MAX_SOURCE_IMAGE_BYTES) {
+      setError('Choose a hazard photo that is 250 MB or smaller.');
+      setImageFile(null);
       setImageName('');
       event.target.value = '';
       return;
     }
     event.target.value = '';
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result !== 'string') {
-        setError('This photo could not be read. Please choose another one.');
-        setImage('');
-        setImageName('');
-        return;
-      }
-      setImage(reader.result);
-      setImageName(file.name);
-      setError('');
-    };
-    reader.onerror = () => {
-      setError('This photo could not be read. Please choose another one.');
-      setImage('');
-      setImageName('');
-    };
-    reader.readAsDataURL(file);
+    setImageFile(file);
+    setImageName(file.name);
+    setError('');
   };
 
   const submit = async (event) => {
@@ -83,22 +85,32 @@ export default function HazardReport() {
     setBusy(true);
     setError('');
     setMessage('');
-    const payload = { category, description: description.trim(), ...location, ...(image ? { image } : {}) };
+    const payload = { category, description: description.trim(), ...location };
     try {
       if (!navigator.onLine) {
-        const queued = await enqueue('HAZARD_REPORT', payload, user.id);
+        if (imageFile && imageFile.size > MAX_OFFLINE_IMAGE_BYTES) {
+          throw new Error('Offline photo attachments are limited to 5 MB. Connect to the internet to send larger photos.');
+        }
+        const image = imageFile ? await fileToDataUrl(imageFile) : null;
+        const queued = await enqueue('HAZARD_REPORT', { ...payload, ...(image ? { image } : {}) }, user.id);
         const confirmation = `Saved on this device for sync when you're back online. Request ${queued.requestId.slice(0, 8)}.`;
         setMessage(confirmation);
         voice.speak(confirmation);
       } else {
-        await api.post('/hazards', payload);
+        const formData = new FormData();
+        Object.entries(payload).forEach(([key, value]) => formData.append(key, String(value)));
+        if (imageFile) formData.append('image', imageFile, imageFile.name);
+        await api.post('/hazards', formData, {
+          headers: { 'Content-Type': 'multipart/form-data' },
+          timeout: 15 * 60 * 1000,
+        });
         const confirmation = 'Your report was sent to the moderation queue. It will appear on the public map only if verified.';
         setMessage(confirmation);
         voice.speak(confirmation);
       }
       setDescription('');
       setLocation(null);
-      setImage('');
+      setImageFile(null);
       setImageName('');
     } catch (problem) {
       const errorMessage = problem.response ? apiMessage(problem) : `This report could not be safely saved offline: ${problem.message}`;
@@ -122,8 +134,8 @@ export default function HazardReport() {
           <div className="char-count">{description.length}/500</div>
           <label htmlFor="hazard-photo">Photo (optional)</label>
           <input id="hazard-photo" type="file" accept="image/jpeg,image/png,image/webp" onChange={chooseImage} disabled={busy} />
-          <p className="privacy-note">{imageName ? `Selected: ${imageName}. ` : ''}Photos are stored as private Cloudinary assets for administrator review. Remove the photo if Cloudinary storage is not configured. GPS coordinates are stored separately in MongoDB.</p>
-          {image && <button type="button" className="text-button" onClick={() => { setImage(''); setImageName(''); }}>Remove selected photo</button>}
+          <p className="privacy-note">{imageName ? `Selected: ${imageName}. ` : ''}Online photo uploads support files up to 250 MB. Offline queued photos are limited to 5 MB. Photos are stored as private Cloudinary assets for administrator review; GPS coordinates are stored separately in MongoDB.</p>
+          {imageFile && <button type="button" className="text-button" onClick={() => { setImageFile(null); setImageName(''); }}>Remove selected photo</button>}
           <fieldset className="location-fieldset"><legend>Report location</legend><p>Your location is only requested after you press this button. GPS coordinates are stored in MongoDB with the report. If verified, the report location is shown to signed-in users on the hazard map.</p><button type="button" className="button button-outline" onClick={getLocation} disabled={locating || busy}><MapPin size={16} />{locating ? 'Getting your location…' : location ? 'Update location' : 'Use my current location'}</button>{locating && <span className="location-status" role="status">Waiting for your browser’s location fix…</span>}{location && <span className="location-status"><Check size={14} />Location ready and attached to this report.</span>}</fieldset>
           {error && <div className="inline-error" role="alert"><AlertTriangle size={16} />{error}</div>}
           {message && <div className="success-note" role="status"><Check size={16} />{message}</div>}

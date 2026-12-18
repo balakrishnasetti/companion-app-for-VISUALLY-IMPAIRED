@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLanguage } from '../context/LanguageContext.jsx';
-import { transcribeOfflineAudio } from '../services/offlineSpeech.js';
+import { preloadOfflineSpeechModel, transcribeOfflineAudio } from '../services/offlineSpeech.js';
 import audioCaptureProcessorUrl from '../workers/audioCaptureProcessor.js?url&no-inline';
 import { validateVoiceTranscript } from '../services/voiceTranscript.js';
 import { normalizeVoiceCommand } from '../services/voiceCommands.js';
@@ -11,6 +11,8 @@ const MAX_RECORDING_MS = 15_000;
 const MIN_RECORDING_MS = 500;
 const SPEECH_LEVEL_THRESHOLD = 0.045;
 const END_OF_SPEECH_MS = 1800;
+const RESTART_DELAY_MS = 350;
+const MAX_CONSECUTIVE_FAILURES = 3;
 
 function resampleTo16k(samples, sampleRate) {
   if (sampleRate === SAMPLE_RATE) return samples;
@@ -28,8 +30,16 @@ function resampleTo16k(samples, sampleRate) {
   return resampled;
 }
 
-export function useOfflineSpeech() {
+export function useOfflineSpeech({ paused = false } = {}) {
   const { language } = useLanguage();
+  // Hands-free mode: after every command the recorder re-arms itself, like an agent that is
+  // always listening. It pauses while BALA speaks so it never transcribes its own voice.
+  const listeningRef = useRef(false);
+  const fatalRef = useRef(false);
+  const failuresRef = useRef(0);
+  const pausedRef = useRef(paused);
+  const [listening, setListening] = useState(false);
+  pausedRef.current = paused;
   const captureRef = useRef(null);
   const streamRef = useRef(null);
   const timerRef = useRef(null);
@@ -48,6 +58,7 @@ export function useOfflineSpeech() {
     if (!capture) return;
     if (capture.stopping) return;
     capture.stopping = true;
+    const heardSpeech = voiceActivityRef.current.heardSpeech;
     window.clearInterval(capture.elapsedTimer);
     void (async () => {
       await new Promise((resolve) => {
@@ -57,6 +68,20 @@ export function useOfflineSpeech() {
       if (capture.cancelled) return;
       captureRef.current = null;
       setInputLevel(0);
+      if (listeningRef.current && !heardSpeech) {
+        // Nothing but silence/noise: skip transcription (Whisper invents words from silence)
+        // and let the hands-free loop start a fresh recording.
+        capture.processor.port.onmessage = null;
+        capture.source.disconnect();
+        capture.processor.disconnect();
+        capture.silence.disconnect();
+        capture.stream.getTracks().forEach((track) => track.stop());
+        streamRef.current = null;
+        void capture.context.close();
+        setMessage('');
+        setState('IDLE');
+        return;
+      }
       if (Date.now() - capture.startedAt < MIN_RECORDING_MS) {
         capture.stream.getTracks().forEach((track) => track.stop());
         streamRef.current = null;
@@ -102,6 +127,7 @@ export function useOfflineSpeech() {
       }).then((text) => {
         if (transcriptionId !== transcriptionIdRef.current) return;
         const recognizedText = normalizeVoiceCommand(validateVoiceTranscript(text));
+        failuresRef.current = 0;
         if (!recognizedText) {
           setTranscript('');
           setMessage('I could not recognize a clear command. Please speak in your selected language and try again.');
@@ -114,6 +140,7 @@ export function useOfflineSpeech() {
       }).catch((error) => {
         if (transcriptionId !== transcriptionIdRef.current) return;
         const detail = error.message || '';
+        failuresRef.current += 1;
         setMessage(!navigator.onLine || /fetch|network|download/i.test(detail)
           ? 'The offline speech model could not be downloaded. Connect to the internet and try again; once downloaded, speech runs on this device. Your audio was not uploaded.'
           : `Offline speech recognition could not finish: ${detail}`);
@@ -172,6 +199,7 @@ export function useOfflineSpeech() {
       });
     } catch (error) {
       if (requestId !== requestIdRef.current) return;
+      fatalRef.current = true;
       const message = error.name === 'NotFoundError' || error.name === 'DevicesNotFoundError'
         ? 'No microphone was found. Connect or enable one, then try again.'
         : error.name === 'NotAllowedError' || error.name === 'SecurityError'
@@ -227,6 +255,7 @@ export function useOfflineSpeech() {
       await context?.close();
       streamRef.current = null;
       if (requestId !== requestIdRef.current) return;
+      fatalRef.current = true;
       setMessage('The microphone recorder could not start. Try an up-to-date browser or use the buttons instead.');
       setState('ERROR');
       return;
@@ -251,7 +280,7 @@ export function useOfflineSpeech() {
     }
   }, [state, stop]);
 
-  const cancel = useCallback(() => {
+  const cancel = useCallback((quiet = false) => {
     requestIdRef.current += 1;
     transcriptionIdRef.current += 1;
     window.clearTimeout(timerRef.current);
@@ -274,9 +303,45 @@ export function useOfflineSpeech() {
     }
     setInputLevel(0);
     setTranscript('');
-    setMessage('Voice command cancelled.');
+    setMessage(quiet === true ? '' : 'Voice command cancelled.');
     setState('IDLE');
   }, []);
+
+  const listen = useCallback(() => {
+    fatalRef.current = false;
+    failuresRef.current = 0;
+    listeningRef.current = true;
+    setListening(true);
+  }, []);
+
+  const unlisten = useCallback(() => {
+    listeningRef.current = false;
+    setListening(false);
+    if (captureRef.current) cancel(true);
+  }, [cancel]);
+
+  const preload = useCallback(() => preloadOfflineSpeechModel((status) => setMessage(status)), []);
+
+  // Re-arm the recorder whenever it is idle (or recovered from a transient error).
+  useEffect(() => {
+    if (!listening || paused || fatalRef.current) return undefined;
+    if (state !== 'IDLE' && state !== 'ERROR') return undefined;
+    if (failuresRef.current >= MAX_CONSECUTIVE_FAILURES) {
+      listeningRef.current = false;
+      setListening(false);
+      setMessage('Hands-free listening stopped after repeated problems. Press Activate BALA to try again.');
+      return undefined;
+    }
+    const timer = window.setTimeout(() => {
+      if (listeningRef.current && !pausedRef.current) void start();
+    }, state === 'ERROR' ? 2000 : RESTART_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [listening, paused, state, start]);
+
+  // BALA is talking: drop any recording in progress so it does not hear itself.
+  useEffect(() => {
+    if (paused && state === 'RECORDING' && listeningRef.current) cancel(true);
+  }, [paused, state, cancel]);
 
   useEffect(() => () => {
     window.clearTimeout(timerRef.current);
@@ -295,5 +360,5 @@ export function useOfflineSpeech() {
     }
   }, []);
 
-  return { state, message, transcript, recordingSeconds, inputLevel, start, stop, cancel };
+  return { state, message, transcript, recordingSeconds, inputLevel, listening, listen, unlisten, preload, start, stop, cancel };
 }

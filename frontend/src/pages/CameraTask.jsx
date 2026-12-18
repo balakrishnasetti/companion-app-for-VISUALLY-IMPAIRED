@@ -7,6 +7,7 @@ import { useAuth } from '../context/AuthContext.jsx';
 import api, { apiMessage } from '../services/api.js';
 import { useLanguage } from '../context/LanguageContext.jsx';
 import { LANGUAGE_BY_CODE } from '../constants/languages.js';
+import { describeOnDevice } from '../services/onDeviceVision.js';
 
 const tasks = {
   scene: {
@@ -48,7 +49,11 @@ async function optimizeImage(file) {
   let source;
   let releaseSource = () => {};
   if (window.createImageBitmap) {
-    source = await createImageBitmap(file);
+    try {
+      source = await createImageBitmap(file, { imageOrientation: 'from-image' });
+    } catch {
+      throw new Error('This image format could not be opened. Choose a JPEG, PNG or WebP photo.');
+    }
     releaseSource = () => source.close();
   } else {
     const objectUrl = URL.createObjectURL(file);
@@ -222,6 +227,7 @@ export default function CameraTask({ type }) {
   const [progress, setProgress] = useState(0);
   const [result, setResult] = useState('');
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const [saved, setSaved] = useState(false);
   const [history, setHistory] = useState([]);
   const [savedMedia, setSavedMedia] = useState([]);
@@ -297,12 +303,32 @@ export default function CameraTask({ type }) {
     setBusy(true);
     setError('');
     setResult('');
+    setNotice('');
     try {
-      const response = await api.post(task.endpoint, { image: sourceImage, language });
+      const response = await api.post(task.endpoint, { image: sourceImage, language }, { timeout: 70000 });
       setResult(response.data.data.text);
       speak(response.data.data.text);
     } catch (problem) {
       const message = apiMessage(problem);
+      const canUseDevice = type === 'scene' || type === 'obstacles';
+      // No answer from the server at all, or the AI provider failed: describe the photo on this device.
+      const serverProblem = !problem.response || problem.response.status >= 500;
+      if (canUseDevice && serverProblem) {
+        try {
+          setNotice('The BALA server could not analyze this photo, so I am checking it on this device. This may take a moment the first time.');
+          const text = await describeOnDevice(sourceImage, type, (status) => setNotice(status));
+          setResult(text);
+          setNotice('Result produced on this device (server unavailable).');
+          speak(text);
+          return;
+        } catch (deviceProblem) {
+          setNotice('');
+          const combined = `${message} On-device detection also failed: ${deviceProblem.message}`;
+          setError(combined);
+          speak(combined);
+          return;
+        }
+      }
       setError(message);
       speak(message);
       if (problem.response?.data?.errors?.providerRateLimit) {
@@ -415,7 +441,7 @@ export default function CameraTask({ type }) {
         <div className="tool-layout">
           <section className="tool-card"><h2>Choose a document</h2><p className="muted-copy">OCR language: {LANGUAGE_BY_CODE[language]?.label || 'English'}. Processing runs in your browser.</p>
             <CameraCapture onCapture={useCapturedImage} onError={reportCameraError} onReady={speak} />
-            <input ref={fileRef} className="sr-only" type="file" accept="image/*" capture="environment" aria-label="Take or upload document image" onChange={(event) => chooseFile(event.target.files?.[0])} />
+            <input ref={fileRef} className="sr-only" type="file" accept="image/*" aria-label="Upload document image" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; void chooseFile(file); }} />
             <button type="button" className="upload-zone" onClick={() => fileRef.current?.click()}><span className="upload-icon"><Camera size={22} /></span><strong>Take a photo or upload</strong><span>Tap here to use your camera or select an image</span><span className="upload-badges"><span><Camera size={14} /> CAMERA</span><span><ImagePlus size={14} /> IMAGE</span></span></button>
             {image && <div className="selected-image"><img src={image} alt={`Selected document: ${imageName}`} /><div><strong>{imageName}</strong><span>Ready to read</span></div></div>}
             {image && <button type="button" className="button button-dark full-button" onClick={() => void recognizeText()} disabled={busy}>{busy ? <><LoaderCircle className="spin" size={17} /> Recognizing text — {progress}%</> : <><FileText size={16} /> Read document text</>}</button>}
@@ -444,11 +470,12 @@ export default function CameraTask({ type }) {
             autoOpenKey={type !== 'document' && voiceCameraRequest.action ? voiceCameraRequest.key : ''}
             autoCapture={voiceCameraRequest.action === 'CAPTURE_AND_ANALYZE'}
           />
-          <input ref={fileRef} className="sr-only" type="file" accept="image/*" capture="environment" aria-label="Take or upload an image" onChange={(event) => chooseFile(event.target.files?.[0])} />
+          <input ref={fileRef} className="sr-only" type="file" accept="image/*" aria-label="Upload an image" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; void chooseFile(file); }} />
           <button type="button" className="upload-zone" onClick={() => fileRef.current?.click()}><span className="upload-icon"><Camera size={22} /></span><strong>Take a photo or upload</strong><span>Use your camera or choose an image from this device</span><span className="upload-badges"><span><Camera size={14} /> CAMERA</span><span><ImagePlus size={14} /> IMAGE</span></span></button>
           {image && <div className="selected-image"><img src={image} alt={`Selected image: ${imageName}`} /><div><strong>{imageName}</strong><span>Ready for BALA</span></div></div>}
           {image && <button type="button" className="button button-dark full-button" onClick={() => void analyze()} disabled={busy || retryAfter > 0}>{busy ? <><LoaderCircle className="spin" size={17} />{task.loading}</> : retryAfter > 0 ? `Try again in ${retryAfter}s` : <><Eye size={16} /> Ask BALA</>}</button>}
           {image && <button type="button" className="button button-outline full-button" onClick={saveMedia} disabled={busy || saved}><Save size={15} />{saved ? 'Saved to Cloudinary' : 'Save photo to Cloudinary'}</button>}
+          {notice && <p className="muted-copy" role="status">{notice}</p>}
           {error && <div className="inline-error" role="alert"><AlertTriangle size={17} /><span>{error}</span>{image && <button type="button" onClick={() => void analyze()} disabled={busy || retryAfter > 0}>{retryAfter > 0 ? `Try again in ${retryAfter}s` : 'Try again'}</button>}</div>}
           {result && <div className="vision-result" role="status"><div className="result-heading"><span><Check size={16} /> BALA's description</span><span className="uncertainty-label"><CircleHelp size={14} /> Please verify</span></div><p>{result}</p><div className="result-actions"><button type="button" className="button button-outline" onClick={() => speak(result)}><Volume2 size={16} /> Read aloud</button><button type="button" className="button button-outline" onClick={() => window.speechSynthesis?.pause()}><Pause size={15} /> Pause</button><button type="button" className="button button-outline" onClick={() => window.speechSynthesis?.resume()}><Play size={15} /> Resume</button><button type="button" className="button button-outline" onClick={() => window.speechSynthesis?.cancel()}><Square size={14} /> Stop</button><button type="button" className="button button-quiet" onClick={() => void analyze()} disabled={busy}><RotateCcw size={15} /> Retry</button></div></div>}
           <section className="history-section"><div className="section-subheading"><div><h2>Saved photos</h2><p>Photos stay stored until you delete them. Signed image links can be viewed by anyone you share them with.</p></div></div>{savedMedia.length ? <ul className="history-list">{savedMedia.map((item) => <li key={item.id}><img src={item.imageUrl} alt={item.name} width="56" height="56" /><span><strong>{item.name}</strong><small>{item.purpose.toLowerCase()} · {new Date(item.createdAt).toLocaleDateString()}</small></span><button className="text-button" type="button" onClick={() => removeMedia(item.id)} aria-label={`Delete ${item.name}`}>Delete</button></li>)}</ul> : <p className="empty-state">No saved photos yet.</p>}</section>

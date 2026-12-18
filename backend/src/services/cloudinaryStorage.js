@@ -1,8 +1,15 @@
 const cloudinary = require('cloudinary').v2;
+const fs = require('node:fs/promises');
 const ApiError = require('../utils/ApiError');
 
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+const DEFAULT_CLOUDINARY_UPLOAD_MAX_MB = 300;
 const IMAGE_DATA_URL = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/]+={0,2})$/;
+const IMAGE_UPLOAD_OPTIONS = {
+  resource_type: 'image',
+  type: 'authenticated',
+  allowed_formats: ['jpg', 'jpeg', 'png', 'webp'],
+};
 
 function configureCloudinary() {
   const { CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET } = process.env;
@@ -31,22 +38,52 @@ async function uploadImage(imageData, folder) {
   try {
     const result = await configureCloudinary().uploader.upload(imageData, {
       folder,
-      resource_type: 'image',
-      type: 'authenticated',
-      allowed_formats: ['jpg', 'jpeg', 'png', 'webp'],
+      ...IMAGE_UPLOAD_OPTIONS,
     });
-    return {
-      publicId: result.public_id,
-      format: result.format,
-      bytes: result.bytes,
-      width: result.width,
-      height: result.height,
-    };
+    return imageMetadata(result);
   } catch (error) {
     if (error instanceof ApiError) throw error;
     console.error('Cloudinary image upload failed:', error.message);
     throw new ApiError(502, 'The image could not be uploaded to Cloudinary. Please try again or continue without it.');
   }
+}
+
+async function uploadImageFile(filePath, folder) {
+  if (typeof filePath !== 'string' || !filePath) throw new ApiError(400, 'Please choose a JPEG, PNG, or WebP photo.');
+  const maxUploadMb = Number(process.env.CLOUDINARY_UPLOAD_MAX_MB || DEFAULT_CLOUDINARY_UPLOAD_MAX_MB);
+  if (!Number.isSafeInteger(maxUploadMb) || maxUploadMb <= 0) {
+    throw new Error('CLOUDINARY_UPLOAD_MAX_MB must be a positive whole number.');
+  }
+  const file = await fs.stat(filePath);
+  if (!file.isFile()) throw new ApiError(400, 'Please choose a valid image file.');
+  if (file.size > maxUploadMb * 1024 * 1024) {
+    throw new ApiError(413, `Cloudinary uploads must be ${maxUploadMb} MB or smaller.`);
+  }
+  try {
+    const service = configureCloudinary();
+    const result = await new Promise((resolve, reject) => {
+      service.uploader.upload_large(filePath, {
+        folder,
+        ...IMAGE_UPLOAD_OPTIONS,
+        chunk_size: 20 * 1024 * 1024,
+      }, (error, response) => (error ? reject(error) : resolve(response)));
+    });
+    return imageMetadata(result);
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
+    console.error('Cloudinary chunked image upload failed:', error.message);
+    throw new ApiError(502, 'The image could not be uploaded to Cloudinary. Please try again or continue without it.');
+  }
+}
+
+function imageMetadata(result) {
+  return {
+    publicId: result.public_id,
+    format: result.format,
+    bytes: result.bytes,
+    width: result.width,
+    height: result.height,
+  };
 }
 
 function signedImageUrl(publicId, format) {
@@ -79,6 +116,7 @@ async function deleteImage(publicId) {
 
 module.exports = {
   uploadImage,
+  uploadImageFile,
   signedImageUrl,
   deleteImage,
   validateImage,

@@ -25,14 +25,14 @@ async function getTranscriber(requestId) {
   if (!transcriberPromise) {
     transcriberPromise = (async () => {
       try {
-        return await loadTranscriber(TINY_MODEL_ID, requestId);
+        return await loadTranscriber(BASE_MODEL_ID, requestId);
       } catch {
         self.postMessage({
           type: 'progress',
           requestId,
-          message: 'Whisper tiny could not be loaded. Trying the larger Whisper base model…',
+          message: 'Whisper base could not be loaded. Trying the smaller Whisper tiny model…',
         });
-        return loadTranscriber(BASE_MODEL_ID, requestId);
+        return loadTranscriber(TINY_MODEL_ID, requestId);
       }
     })().catch((error) => {
       transcriberPromise = undefined;
@@ -43,6 +43,15 @@ async function getTranscriber(requestId) {
 }
 
 self.onmessage = async ({ data }) => {
+  if (data.type === 'preload') {
+    try {
+      await getTranscriber(data.requestId);
+      self.postMessage({ type: 'result', requestId: data.requestId, text: '' });
+    } catch (error) {
+      self.postMessage({ type: 'error', requestId: data.requestId, message: error.message || 'The offline speech model could not be loaded.' });
+    }
+    return;
+  }
   if (data.type !== 'transcribe') return;
   try {
     const transcriber = await getTranscriber(data.requestId);

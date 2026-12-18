@@ -4,8 +4,11 @@ const asyncHandler = require('../utils/asyncHandler');
 const validate = require('../utils/validateRequest');
 const { describeImage } = require('../services/aiVisionService');
 const { parseVoiceIntent } = require('../services/voiceIntent');
+const { interpretVoiceCommand } = require('../services/voiceAgent');
 const VoiceCommand = require('../models/VoiceCommand');
 const { SUPPORTED_LANGUAGES } = require('../constants/languages');
+
+const OBSTACLE_TASK = 'First say in one short sentence what the photo shows. Then list each visible obstacle or hazard (people, vehicles, steps, poles, furniture, animals, open doors, wet floor and similar) with its position (left, ahead, or right) and rough distance (very close, a few steps away, or far). If nothing blocks the way, say that no obstacle is clearly visible. Mention only things you can actually see in this photo; never invent objects. Use cautious wording; this is not a safety guarantee.';
 
 const imageValidation = [
   body('image').isString().isLength({ max: Number(process.env.UPLOAD_MAX_MB || 8) * 1400000 }),
@@ -26,7 +29,7 @@ const scene = asyncHandler(async (req, res) => {
 });
 
 const obstacles = asyncHandler(async (req, res) => {
-  const result = await describeImage(req.body.image, 'Identify visible obstacles and their approximate relative position. Use cautious wording; this is not a safety guarantee.', req.body.language || req.preference.language);
+  const result = await describeImage(req.body.image, OBSTACLE_TASK, req.body.language || req.preference.language);
   res.json({ success: true, data: result });
 });
 
@@ -42,9 +45,23 @@ const documentReader = asyncHandler(async (req, res) => {
 
 const voiceCommand = asyncHandler(async (req, res) => {
   if (typeof req.body.phrase !== 'string' || req.body.phrase.length > 300) throw new ApiError(400, 'Voice command must be 300 characters or fewer.');
-  const result = parseVoiceIntent(req.body.phrase);
-  if (result.intent) await VoiceCommand.create({ user: req.user.id, intent: result.intent, language: req.body.language || req.preference.language });
+  const language = req.body.language || req.preference.language;
+  let result = parseVoiceIntent(req.body.phrase);
+  if (!result.intent || result.intent === 'UNKNOWN') {
+    // Rules did not understand the phrase: let the AI model interpret free speech, including
+    // Telugu/Hindi written in English letters. Falls back to the rule result if unavailable.
+    const interpreted = await interpretVoiceCommand(req.body.phrase, language);
+    if (interpreted) {
+      result = {
+        ...result,
+        intent: interpreted.intent === 'UNKNOWN' ? result.intent : interpreted.intent,
+        rewrite: interpreted.rewrite || undefined,
+        interpretedBy: 'ai',
+      };
+    }
+  }
+  if (result.intent) await VoiceCommand.create({ user: req.user.id, intent: result.intent, language });
   res.json({ success: true, data: result });
 });
 
-module.exports = { imageValidation, sceneTask, scene, obstacles, currency, documentReader, voiceCommand };
+module.exports = { OBSTACLE_TASK, imageValidation, sceneTask, scene, obstacles, currency, documentReader, voiceCommand };

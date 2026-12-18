@@ -5,21 +5,23 @@ const ApiError = require('../utils/ApiError');
 const asyncHandler = require('../utils/asyncHandler');
 const validate = require('../utils/validateRequest');
 const { SUPPORTED_LANGUAGES } = require('../constants/languages');
-const { uploadImage, signedImageUrl, deleteImage, validateImage } = require('../services/cloudinaryStorage');
+const { uploadImageFile, signedImageUrl, deleteImage } = require('../services/cloudinaryStorage');
+
+const requireImageFile = (req, res, next) => {
+  if (!req.file) return next(new ApiError(400, 'Please choose a JPEG, PNG, or WebP photo.'));
+  return next();
+};
 
 const createValidation = [
+  requireImageFile,
   body('name').trim().isLength({ min: 1, max: 120 }),
   body('text').isString().isLength({ min: 1, max: 50000 }),
   body('language').optional().isIn(SUPPORTED_LANGUAGES),
-  body('image').custom((value) => {
-    validateImage(value);
-    return true;
-  }).hide(),
   validate,
 ];
 
 const create = asyncHandler(async (req, res) => {
-  const image = await uploadImage(req.body.image, `bala/documents/${req.user.id}`);
+  const image = await uploadImageFile(req.file.path, `bala/documents/${req.user.id}`);
   try {
     const document = await Document.create({
       user: req.user.id,

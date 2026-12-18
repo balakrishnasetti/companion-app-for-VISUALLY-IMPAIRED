@@ -3,7 +3,7 @@ import axios from 'axios';
 const configuredApiUrl = import.meta.env.VITE_API_URL || (
   import.meta.env.PROD
     ? 'https://companion-app-for-visually-impaired.onrender.com/api'
-    : 'http://localhost:5000/api'
+    : `http://${typeof window !== 'undefined' && window.location?.hostname ? window.location.hostname : 'localhost'}:5000/api`
 );
 const normalizedApiUrl = configuredApiUrl.replace(/\/+$/, '');
 const apiBaseUrl = normalizedApiUrl.endsWith('/api')

@@ -5,7 +5,7 @@ import { getContinuousVoiceFailure } from '../src/hooks/useContinuousVoice.js';
 test('browser speech network failures switch voice control to on-device Whisper', () => {
   assert.deepEqual(getContinuousVoiceFailure('network'), {
     fallbackToOffline: true,
-    message: 'Browser speech recognition could not connect. Press Activate BALA to use on-device Whisper.',
+    message: 'Browser speech recognition could not connect. Switching to on-device Whisper automatically.',
   });
 });
 

@@ -1,8 +1,10 @@
 const Hazard = require('../models/Hazard');
-const { uploadImage, deleteImage } = require('./cloudinaryStorage');
+const { uploadImage, uploadImageFile, deleteImage } = require('./cloudinaryStorage');
 
 async function createHazard(data) {
-  const image = data.image ? await uploadImage(data.image, 'bala/hazard-reports') : null;
+  const image = data.imagePath
+    ? await uploadImageFile(data.imagePath, 'bala/hazard-reports')
+    : data.image ? await uploadImage(data.image, 'bala/hazard-reports') : null;
   try {
     return await Hazard.create({
       reporter: data.reporter,
